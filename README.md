@@ -90,8 +90,8 @@ Pick the **MegaDB** scheme, choose your own team under Signing & Capabilities, a
 
 ## More free Mac apps from Macloving
 
-- [Linkhound](https://macloving.app/apps/linkhound): Crawl your website the way a search engine does and find broken links, redirects and weak pages.
-- [PeekPack](https://macloving.app/apps/peekpack): Press space in Finder and see code in colour, Markdown as a page, data as a tree and what is inside an archive.
+- [Linkhound](https://github.com/maclovingapp-org/Linkhound): Crawl your website the way a search engine does and find broken links, redirects and weak pages.
+- [PeekPack](https://github.com/maclovingapp-org/PeekPack): Press space in Finder and see code in colour, Markdown as a page, data as a tree and what is inside an archive.
 - [RepliClaude](https://macloving.app/apps/repliclaude): Run several Claude Desktop environments side by side.
 
 See [all apps](https://macloving.app/apps).
