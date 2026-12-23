@@ -93,6 +93,7 @@ struct MegaTableView: NSViewRepresentable {
         guard let tableView = coord.tableView else { return }
 
         let columnsChanged = coord.syncColumns(force: false)
+        coord.fitRowNumberColumn()
         let styleChanged = coord.lastStyleSignature != styleSignature
         let structChanged = coord.lastStructuralRevision != structuralRevision
         let countChanged = coord.lastRowCountRevision != rowCountRevision || coord.lastWindowRowCount != tab.windowRowCount
@@ -196,6 +197,8 @@ struct MegaTableView: NSViewRepresentable {
         private var lastReportedOverflow = HorizontalOverflowState()
         private var lastPrefetchedRange: Range<Int> = 0..<0
 
+        /// The width `fitRowNumberColumn` last worked out, so it leaves the column alone until that changes.
+        private var fittedRowNumberWidth: CGFloat = 0
         static let rowNumberColumnID = NSUserInterfaceItemIdentifier("__megadb_rownum__")
 
         init(parent: MegaTableView) {
@@ -263,6 +266,22 @@ struct MegaTableView: NSViewRepresentable {
             refreshVisibleRowHighlights()
         }
 
+        /// Makes the row number column wide enough for the last row's number at the current text size. Background
+        /// indexing keeps raising the row count, so this runs on every update and only acts when more room is needed
+        /// or the text size changes; otherwise a width the person dragged to stays.
+        func fitRowNumberColumn() {
+            guard let column = tableView?.tableColumn(withIdentifier: Self.rowNumberColumnID) else { return }
+            let font = NSFont.monospacedDigitSystemFont(ofSize: CGFloat(parent.fontSize), weight: .regular)
+            // Every digit is equally wide, so the last row's number is the widest.
+            let text = max(1, parent.tab.totalRowCount).formatted() as NSString
+            let needed = ceil(text.size(withAttributes: [.font: font]).width) + MegaCellView.horizontalPadding * 2 + 6
+            guard needed != fittedRowNumberWidth else { return }
+            fittedRowNumberWidth = needed
+            column.minWidth = max(50, needed)
+            column.maxWidth = max(115, needed + 40)
+            column.width = max(64, needed)
+        }
+
         @discardableResult
         func syncColumns(force: Bool) -> Bool {
             guard let tableView else { return false }
@@ -284,11 +303,10 @@ struct MegaTableView: NSViewRepresentable {
                 let col = NSTableColumn(identifier: Self.rowNumberColumnID)
                 let cell = MegaHeaderCell(title: "#", alignment: .right)
                 col.headerCell = cell
-                col.width = 64
-                col.minWidth = 50
-                col.maxWidth = 115
                 col.resizingMask = .userResizingMask
                 tableView.addTableColumn(col)
+                fittedRowNumberWidth = 0
+                fitRowNumberColumn()
             }
 
             for descriptor in visibleCols {
@@ -888,6 +906,7 @@ final class MegaTableRowView: NSTableRowView {
 }
 
 final class MegaCellView: NSTableCellView {
+    static let horizontalPadding: CGFloat = 10
     let label: NSTextField
     var editGlobalRow: Int = -1
     var editColumnIndex: Int = -1
@@ -908,7 +927,7 @@ final class MegaCellView: NSTableCellView {
         addSubview(label)
         textField = label
 
-        let pad: CGFloat = 10
+        let pad = Self.horizontalPadding
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: pad),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -pad),

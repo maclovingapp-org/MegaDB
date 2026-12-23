@@ -2,6 +2,10 @@
 
 All notable releases of MegaDB are recorded here.
 
+## 1.1.02 (2026-12-23)
+
+- Row numbers over a million are no longer cut off. The column widens to fit the last row, at any text size.
+
 ## 1.1.01 (2026-12-19)
 
 - Saving an edited CSV changes only the rows you edited, even with a search or sort active.

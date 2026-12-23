@@ -106,6 +106,54 @@ struct MegaDBTests {
         #expect(tab.windowIndex == 1)
         #expect(tab.scrollToRowRequest?.row == 123_456)
     }
+
+    @Test("The row number column is wide enough for the last row", arguments: [12.5, 18.0])
+    func testRowNumberColumnFitsLastRow(fontSize: Double) throws {
+        for rows in [100, 2_500_000, 500_000_000] {
+            let tab = WorkspaceTab(sourceID: UUID(), table: TableReference(name: "giant"))
+            tab.totalRowCount = rows
+            let coordinator = tableView(for: tab, fontSize: fontSize).makeCoordinator()
+            let table = MegaNSTableView()
+            coordinator.tableView = table
+            coordinator.syncColumns(force: true)
+            let column = try #require(table.tableColumns.first)
+            #expect(column.width >= neededWidth(row: rows, fontSize: fontSize), "\(rows) rows")
+        }
+    }
+
+    @Test("The row number column grows while a file is being indexed and keeps a dragged width")
+    func testRowNumberColumnFollowsIndexing() throws {
+        let tab = WorkspaceTab(sourceID: UUID(), table: TableReference(name: "giant"))
+        tab.totalRowCount = 1_000
+        let coordinator = tableView(for: tab, fontSize: 12.5).makeCoordinator()
+        let table = MegaNSTableView()
+        coordinator.tableView = table
+        coordinator.syncColumns(force: true)
+        let column = try #require(table.tableColumns.first)
+        #expect(column.width == 64)
+
+        column.width = 100
+        coordinator.fitRowNumberColumn()
+        #expect(column.width == 100)
+
+        tab.totalRowCount = 93_000_000
+        coordinator.fitRowNumberColumn()
+        #expect(column.width >= neededWidth(row: 93_000_000, fontSize: 12.5))
+    }
+
+    private func tableView(for tab: WorkspaceTab, fontSize: Double) -> MegaTableView {
+        MegaTableView(tab: tab, store: WorkspaceStore(), isEditable: false, showRowNumbers: true, alternatingRows: true,
+                      monospaceCells: false, fontSize: fontSize, structuralRevision: 0, rowCountRevision: 0,
+                      pageLoadRevision: 0, selectionRevision: 0, horizontalOverflow: .constant(HorizontalOverflowState()))
+    }
+
+    /// The width a row number cell needs to show `row` without cutting it off.
+    private func neededWidth(row: Int, fontSize: Double) -> CGFloat {
+        let cell = MegaCellView(isRowNumber: true)
+        cell.label.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular)
+        cell.label.stringValue = row.formatted()
+        return cell.fittingSize.width
+    }
 }
 
 @MainActor

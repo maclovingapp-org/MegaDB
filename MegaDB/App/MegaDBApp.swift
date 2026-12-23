@@ -132,6 +132,13 @@ private struct MegaDBWindowRoot: View {
 
 @MainActor
 final class MegaDBAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // As a unit-test host the app never activates or shows a Dock icon, so test runs don't take focus.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            NSApp.setActivationPolicy(.prohibited)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: icnsURL) {
