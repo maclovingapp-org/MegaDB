@@ -1,0 +1,27 @@
+# Build & IDE artifacts
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+build/
+*.xcuserdata
+*.xcuserstate
+*.moved-aside
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+MegaDB.xcodeproj/project.xcworkspace/xcuserdata/
+MegaDB.xcodeproj/xcuserdata/
+
+# Local overrides & tooling caches
+Config/Signing.local.xcconfig
+graphify-out/
+.serena/
+.claude/
+tmp/
+*.tmp

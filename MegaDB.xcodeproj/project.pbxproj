@@ -1,0 +1,783 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		051F52D44D0EE7ECAD5A3041 /* SQLConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E4A37267C77553E5959E3BB /* SQLConsoleView.swift */; };
+		1009DECAEC582127E57DB81E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA2099BA864DE8FD1EFA8243 /* Assets.xcassets */; };
+		199738D8C6FDB885777C8472 /* MaclovingKit in Frameworks */ = {isa = PBXBuildFile; productRef = D15377122029306008DA5D3F /* MaclovingKit */; };
+		1F46DC4C5D78CF76D30962EB /* MegaDBEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2F65D34E60756887A8CBF4 /* MegaDBEngineTests.swift */; };
+		249D6DAD8F9940C72C0D6B60 /* SettingsWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2214664BFDD7A1075D5ACC2 /* SettingsWindowView.swift */; };
+		35A860F7CC00C62265F9FF7C /* TableWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81F2527B1E09761E4E01BCE /* TableWorkspaceView.swift */; };
+		408681505F5D10B8EEB79907 /* MegaDBEngine in Frameworks */ = {isa = PBXBuildFile; productRef = EA8FB30DB338384E41A68414 /* MegaDBEngine */; };
+		42EBCE35A42C06F5F8B3470E /* MaclovingOnboarding in Frameworks */ = {isa = PBXBuildFile; productRef = D8F86E0830C2AD753C4EAC69 /* MaclovingOnboarding */; };
+		43D5C1961499A0068DB5C8E3 /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6187B07B9A14D7272523D0CA /* MainWindowView.swift */; };
+		43DE2F120048A34DE84DF9FF /* InspectorPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2352E6ABF417CAD46D3A91F5 /* InspectorPanelView.swift */; };
+		4D13ABCB6142A0A7949192B5 /* MegaTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 561A6909E0DADD2DEB7CBEF1 /* MegaTableView.swift */; };
+		55B999102147E99E23017B34 /* LICENSES.md in Resources */ = {isa = PBXBuildFile; fileRef = 3F4C1EA40273B955E9309E8A /* LICENSES.md */; };
+		5DDA5D6D3338F24DA3050734 /* MaclovingTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97077A20E2EDEC464F87CBB8 /* MaclovingTokens.swift */; };
+		6005117AEC2A4420131102F9 /* MegaDBOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53BF73361090C7F358744F13 /* MegaDBOnboarding.swift */; };
+		894B7F642E3A97F1BFB33FBE /* MegaDBTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35B75CA34754E0D78755224E /* MegaDBTests.swift */; };
+		93AED21130B3649E0A7452B4 /* MegaDBApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F8F2126E3987573BFBFF4F0 /* MegaDBApp.swift */; };
+		97CC879704C0A00832F99DAA /* MaclovingAbout in Frameworks */ = {isa = PBXBuildFile; productRef = 73863EBB27257ECCEB80078F /* MaclovingAbout */; };
+		A124534599AC44242F58F62A /* MaclovingKit in Frameworks */ = {isa = PBXBuildFile; productRef = 566A2DF1B4F90F4EDA216B44 /* MaclovingKit */; };
+		AEB2D42E1F6B0199D2CD726A /* MegaDBEngine in Frameworks */ = {isa = PBXBuildFile; productRef = FDB39488E842384C6EC1F778 /* MegaDBEngine */; };
+		C2B480D97D6B2CFB4DEF7D9F /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F2167D25FF2F5C032E456C1 /* SidebarView.swift */; };
+		DB620912F009D87E113CAFE8 /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03044C6BE42AAF89DB0A11C0 /* WorkspaceStore.swift */; };
+		E81130B84D3BE1FAF3065C49 /* MaclovingOnboarding in Frameworks */ = {isa = PBXBuildFile; productRef = 2B69058AB3A28A07AEF6EA8B /* MaclovingOnboarding */; };
+		F8E694911B5CE1BF9F12B475 /* MegaDBEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 10BBDAC7F56E08E780D9443C /* MegaDBEngine */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C0FC478692BB7816C1811D8E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 96277A6ACAC909DD484A902B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A29C9A375BA8B2BD964E64D2;
+			remoteInfo = MegaDB;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		03044C6BE42AAF89DB0A11C0 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
+		1F8F2126E3987573BFBFF4F0 /* MegaDBApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MegaDBApp.swift; sourceTree = "<group>"; };
+		2352E6ABF417CAD46D3A91F5 /* InspectorPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorPanelView.swift; sourceTree = "<group>"; };
+		35B75CA34754E0D78755224E /* MegaDBTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MegaDBTests.swift; sourceTree = "<group>"; };
+		3F4C1EA40273B955E9309E8A /* LICENSES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = LICENSES.md; sourceTree = "<group>"; };
+		4A90F8241C0FB59CE82EE357 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
+		4B97AB958E2393FB58C20E02 /* MegaDBEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MegaDBEngine; path = Packages/MegaDBEngine; sourceTree = SOURCE_ROOT; };
+		4F2167D25FF2F5C032E456C1 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
+		53BF73361090C7F358744F13 /* MegaDBOnboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MegaDBOnboarding.swift; sourceTree = "<group>"; };
+		561A6909E0DADD2DEB7CBEF1 /* MegaTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MegaTableView.swift; sourceTree = "<group>"; };
+		6187B07B9A14D7272523D0CA /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
+		6EF51836AF23E740FB6AF441 /* MegaDBEngineUnitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MegaDBEngineUnitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		90A095066AC94903A76151B2 /* MegaDBTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MegaDBTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		97077A20E2EDEC464F87CBB8 /* MaclovingTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaclovingTokens.swift; sourceTree = "<group>"; };
+		9E4A37267C77553E5959E3BB /* SQLConsoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLConsoleView.swift; sourceTree = "<group>"; };
+		A5D578AFF99CF5D31F99929C /* MegaDB.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MegaDB.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA2099BA864DE8FD1EFA8243 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		E2214664BFDD7A1075D5ACC2 /* SettingsWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowView.swift; sourceTree = "<group>"; };
+		E81F2527B1E09761E4E01BCE /* TableWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableWorkspaceView.swift; sourceTree = "<group>"; };
+		EB2F65D34E60756887A8CBF4 /* MegaDBEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MegaDBEngineTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		19093F7F6A0CED480A345C8C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				408681505F5D10B8EEB79907 /* MegaDBEngine in Frameworks */,
+				199738D8C6FDB885777C8472 /* MaclovingKit in Frameworks */,
+				97CC879704C0A00832F99DAA /* MaclovingAbout in Frameworks */,
+				E81130B84D3BE1FAF3065C49 /* MaclovingOnboarding in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CCE998AE90E2874B446E40ED /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AEB2D42E1F6B0199D2CD726A /* MegaDBEngine in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E39B74BD7814A1CD26C0FD62 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F8E694911B5CE1BF9F12B475 /* MegaDBEngine in Frameworks */,
+				A124534599AC44242F58F62A /* MaclovingKit in Frameworks */,
+				42EBCE35A42C06F5F8B3470E /* MaclovingOnboarding in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		02C11AF9AF095662FC039A60 /* SQL */ = {
+			isa = PBXGroup;
+			children = (
+				9E4A37267C77553E5959E3BB /* SQLConsoleView.swift */,
+			);
+			path = SQL;
+			sourceTree = "<group>";
+		};
+		09D107D6AC13567EF73728BF /* Table */ = {
+			isa = PBXGroup;
+			children = (
+				561A6909E0DADD2DEB7CBEF1 /* MegaTableView.swift */,
+				E81F2527B1E09761E4E01BCE /* TableWorkspaceView.swift */,
+			);
+			path = Table;
+			sourceTree = "<group>";
+		};
+		0D9BE3E127D29E85F2AB58F3 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				AA2099BA864DE8FD1EFA8243 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		2B1C240D828D2808739613C4 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				1F8F2126E3987573BFBFF4F0 /* MegaDBApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		2D76072D0FB642EE2E4E91E8 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				F37121F8A4A89D15F3FED7B4 /* MegaDBEngine */,
+				4B97AB958E2393FB58C20E02 /* MegaDBEngine */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		36119D2FCCB015E712301B70 /* MegaDBEngineTests */ = {
+			isa = PBXGroup;
+			children = (
+				EB2F65D34E60756887A8CBF4 /* MegaDBEngineTests.swift */,
+			);
+			path = MegaDBEngineTests;
+			sourceTree = "<group>";
+		};
+		4650503BA4E501CA5D782F2D /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				4A90F8241C0FB59CE82EE357 /* Shared.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		6464EC00560AA0824E7599BC /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A5D578AFF99CF5D31F99929C /* MegaDB.app */,
+				6EF51836AF23E740FB6AF441 /* MegaDBEngineUnitTests.xctest */,
+				90A095066AC94903A76151B2 /* MegaDBTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		7A80344D783B39E2DD405460 /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				FB724E3D6351EFA7D0A787E8 /* Inspector */,
+				FDE6BAC4ADD098D60D80CA3C /* Onboarding */,
+				CACBCA18F091E50C5D81C446 /* Settings */,
+				02C11AF9AF095662FC039A60 /* SQL */,
+				09D107D6AC13567EF73728BF /* Table */,
+			);
+			path = Features;
+			sourceTree = "<group>";
+		};
+		9452B95E56231E7109339B6C /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				6187B07B9A14D7272523D0CA /* MainWindowView.swift */,
+				4F2167D25FF2F5C032E456C1 /* SidebarView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		94A8909C66443C7F115654DC /* MegaDB */ = {
+			isa = PBXGroup;
+			children = (
+				2B1C240D828D2808739613C4 /* App */,
+				C5F15FBA73CE4D1D9AA142C1 /* Design */,
+				7A80344D783B39E2DD405460 /* Features */,
+				FB4D82E7FD0D20FC2755B18E /* Models */,
+				0D9BE3E127D29E85F2AB58F3 /* Resources */,
+				9452B95E56231E7109339B6C /* Views */,
+			);
+			path = MegaDB;
+			sourceTree = "<group>";
+		};
+		9C266DD28EB3A1C2F8A85105 /* MegaDBTests */ = {
+			isa = PBXGroup;
+			children = (
+				35B75CA34754E0D78755224E /* MegaDBTests.swift */,
+			);
+			path = MegaDBTests;
+			sourceTree = "<group>";
+		};
+		C5F15FBA73CE4D1D9AA142C1 /* Design */ = {
+			isa = PBXGroup;
+			children = (
+				97077A20E2EDEC464F87CBB8 /* MaclovingTokens.swift */,
+			);
+			path = Design;
+			sourceTree = "<group>";
+		};
+		CACBCA18F091E50C5D81C446 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				E2214664BFDD7A1075D5ACC2 /* SettingsWindowView.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		CAE12DF4BF383CFE669D61AD /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				36119D2FCCB015E712301B70 /* MegaDBEngineTests */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		EA6C5B087A1ADA48676131CA = {
+			isa = PBXGroup;
+			children = (
+				4650503BA4E501CA5D782F2D /* Config */,
+				94A8909C66443C7F115654DC /* MegaDB */,
+				9C266DD28EB3A1C2F8A85105 /* MegaDBTests */,
+				2D76072D0FB642EE2E4E91E8 /* Packages */,
+				3F4C1EA40273B955E9309E8A /* LICENSES.md */,
+				6464EC00560AA0824E7599BC /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F37121F8A4A89D15F3FED7B4 /* MegaDBEngine */ = {
+			isa = PBXGroup;
+			children = (
+				CAE12DF4BF383CFE669D61AD /* Tests */,
+			);
+			path = MegaDBEngine;
+			sourceTree = "<group>";
+		};
+		FB4D82E7FD0D20FC2755B18E /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				03044C6BE42AAF89DB0A11C0 /* WorkspaceStore.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		FB724E3D6351EFA7D0A787E8 /* Inspector */ = {
+			isa = PBXGroup;
+			children = (
+				2352E6ABF417CAD46D3A91F5 /* InspectorPanelView.swift */,
+			);
+			path = Inspector;
+			sourceTree = "<group>";
+		};
+		FDE6BAC4ADD098D60D80CA3C /* Onboarding */ = {
+			isa = PBXGroup;
+			children = (
+				53BF73361090C7F358744F13 /* MegaDBOnboarding.swift */,
+			);
+			path = Onboarding;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0820AD96FD96A73C36DF78AD /* MegaDBTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B1ABCF081DAC7E4B68CC8EDC /* Build configuration list for PBXNativeTarget "MegaDBTests" */;
+			buildPhases = (
+				CC6CAB63846779B01C22FF97 /* Sources */,
+				19093F7F6A0CED480A345C8C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				493A32885AA082A69DB207CC /* PBXTargetDependency */,
+			);
+			name = MegaDBTests;
+			packageProductDependencies = (
+				EA8FB30DB338384E41A68414 /* MegaDBEngine */,
+				D15377122029306008DA5D3F /* MaclovingKit */,
+				73863EBB27257ECCEB80078F /* MaclovingAbout */,
+				2B69058AB3A28A07AEF6EA8B /* MaclovingOnboarding */,
+			);
+			productName = MegaDBTests;
+			productReference = 90A095066AC94903A76151B2 /* MegaDBTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		600A3E0FC8086C50C3B60C81 /* MegaDBEngineUnitTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F5F022285BB7FCBF64A611EA /* Build configuration list for PBXNativeTarget "MegaDBEngineUnitTests" */;
+			buildPhases = (
+				8A98077695247CC1B8CECEB1 /* Sources */,
+				CCE998AE90E2874B446E40ED /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MegaDBEngineUnitTests;
+			packageProductDependencies = (
+				FDB39488E842384C6EC1F778 /* MegaDBEngine */,
+			);
+			productName = MegaDBEngineUnitTests;
+			productReference = 6EF51836AF23E740FB6AF441 /* MegaDBEngineUnitTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A29C9A375BA8B2BD964E64D2 /* MegaDB */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 29E8510EBAC0DF9D3C5B90BF /* Build configuration list for PBXNativeTarget "MegaDB" */;
+			buildPhases = (
+				7E46FD7B177CC138CDB3FE36 /* Sources */,
+				959E2C0C920F00EB006DF092 /* Resources */,
+				E39B74BD7814A1CD26C0FD62 /* Frameworks */,
+				FC8BB02C4DEB75E9677147A8 /* Thin Frameworks to arm64 */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MegaDB;
+			packageProductDependencies = (
+				10BBDAC7F56E08E780D9443C /* MegaDBEngine */,
+				566A2DF1B4F90F4EDA216B44 /* MaclovingKit */,
+				D8F86E0830C2AD753C4EAC69 /* MaclovingOnboarding */,
+			);
+			productName = MegaDB;
+			productReference = A5D578AFF99CF5D31F99929C /* MegaDB.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		96277A6ACAC909DD484A902B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					0820AD96FD96A73C36DF78AD = {
+						ProvisioningStyle = Automatic;
+					};
+					600A3E0FC8086C50C3B60C81 = {
+						ProvisioningStyle = Automatic;
+					};
+					A29C9A375BA8B2BD964E64D2 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 323366EFF5EB72C8D5D5A336 /* Build configuration list for PBXProject "MegaDB" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = EA6C5B087A1ADA48676131CA;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				61E717AC650E6599F98452EC /* XCRemoteSwiftPackageReference "MaclovingKit" */,
+				8ABBE9CB03C56BB3467D079B /* XCLocalSwiftPackageReference "Packages/MegaDBEngine" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 6464EC00560AA0824E7599BC /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A29C9A375BA8B2BD964E64D2 /* MegaDB */,
+				600A3E0FC8086C50C3B60C81 /* MegaDBEngineUnitTests */,
+				0820AD96FD96A73C36DF78AD /* MegaDBTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		959E2C0C920F00EB006DF092 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1009DECAEC582127E57DB81E /* Assets.xcassets in Resources */,
+				55B999102147E99E23017B34 /* LICENSES.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		FC8BB02C4DEB75E9677147A8 /* Thin Frameworks to arm64 */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Thin Frameworks to arm64";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/Scripts/thin-frameworks.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7E46FD7B177CC138CDB3FE36 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				43DE2F120048A34DE84DF9FF /* InspectorPanelView.swift in Sources */,
+				5DDA5D6D3338F24DA3050734 /* MaclovingTokens.swift in Sources */,
+				43D5C1961499A0068DB5C8E3 /* MainWindowView.swift in Sources */,
+				93AED21130B3649E0A7452B4 /* MegaDBApp.swift in Sources */,
+				6005117AEC2A4420131102F9 /* MegaDBOnboarding.swift in Sources */,
+				4D13ABCB6142A0A7949192B5 /* MegaTableView.swift in Sources */,
+				051F52D44D0EE7ECAD5A3041 /* SQLConsoleView.swift in Sources */,
+				249D6DAD8F9940C72C0D6B60 /* SettingsWindowView.swift in Sources */,
+				C2B480D97D6B2CFB4DEF7D9F /* SidebarView.swift in Sources */,
+				35A860F7CC00C62265F9FF7C /* TableWorkspaceView.swift in Sources */,
+				DB620912F009D87E113CAFE8 /* WorkspaceStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8A98077695247CC1B8CECEB1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1F46DC4C5D78CF76D30962EB /* MegaDBEngineTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CC6CAB63846779B01C22FF97 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				894B7F642E3A97F1BFB33FBE /* MegaDBTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		493A32885AA082A69DB207CC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A29C9A375BA8B2BD964E64D2 /* MegaDB */;
+			targetProxy = C0FC478692BB7816C1811D8E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1940519FD233ACDB387ACEB2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.macloving.megadb.tests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MegaDB.app/Contents/MacOS/MegaDB";
+			};
+			name = Release;
+		};
+		2693DF5CC1EED940E5D53790 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/MegaDB.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = MegaDB/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.macloving.megadb;
+				PRODUCT_NAME = MegaDB;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		3779546C1349B6500CA9431A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4A90F8241C0FB59CE82EE357 /* Shared.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		4F826BE8C2746D08890E3684 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.macloving.megadb.tests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MegaDB.app/Contents/MacOS/MegaDB";
+			};
+			name = Debug;
+		};
+		9B6BA2DE270AFDC65022A97D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/MegaDB.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = MegaDB/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.macloving.megadb;
+				PRODUCT_NAME = MegaDB;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		A7058BCB5BEDDE6CDC8FCDBB /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4A90F8241C0FB59CE82EE357 /* Shared.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		BAC5B221CB0E6AFA813AD884 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.macloving.megadb.engine-tests";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		C4315C52CAA642EEEB68990C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.macloving.megadb.engine-tests";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		29E8510EBAC0DF9D3C5B90BF /* Build configuration list for PBXNativeTarget "MegaDB" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9B6BA2DE270AFDC65022A97D /* Debug */,
+				2693DF5CC1EED940E5D53790 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		323366EFF5EB72C8D5D5A336 /* Build configuration list for PBXProject "MegaDB" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3779546C1349B6500CA9431A /* Debug */,
+				A7058BCB5BEDDE6CDC8FCDBB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B1ABCF081DAC7E4B68CC8EDC /* Build configuration list for PBXNativeTarget "MegaDBTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4F826BE8C2746D08890E3684 /* Debug */,
+				1940519FD233ACDB387ACEB2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F5F022285BB7FCBF64A611EA /* Build configuration list for PBXNativeTarget "MegaDBEngineUnitTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BAC5B221CB0E6AFA813AD884 /* Debug */,
+				C4315C52CAA642EEEB68990C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		8ABBE9CB03C56BB3467D079B /* XCLocalSwiftPackageReference "Packages/MegaDBEngine" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MegaDBEngine;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		61E717AC650E6599F98452EC /* XCRemoteSwiftPackageReference "MaclovingKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/maclovingapp-org/macloving-kit";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		10BBDAC7F56E08E780D9443C /* MegaDBEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MegaDBEngine;
+		};
+		2B69058AB3A28A07AEF6EA8B /* MaclovingOnboarding */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 61E717AC650E6599F98452EC /* XCRemoteSwiftPackageReference "MaclovingKit" */;
+			productName = MaclovingOnboarding;
+		};
+		566A2DF1B4F90F4EDA216B44 /* MaclovingKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 61E717AC650E6599F98452EC /* XCRemoteSwiftPackageReference "MaclovingKit" */;
+			productName = MaclovingKit;
+		};
+		73863EBB27257ECCEB80078F /* MaclovingAbout */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 61E717AC650E6599F98452EC /* XCRemoteSwiftPackageReference "MaclovingKit" */;
+			productName = MaclovingAbout;
+		};
+		D15377122029306008DA5D3F /* MaclovingKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 61E717AC650E6599F98452EC /* XCRemoteSwiftPackageReference "MaclovingKit" */;
+			productName = MaclovingKit;
+		};
+		D8F86E0830C2AD753C4EAC69 /* MaclovingOnboarding */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 61E717AC650E6599F98452EC /* XCRemoteSwiftPackageReference "MaclovingKit" */;
+			productName = MaclovingOnboarding;
+		};
+		EA8FB30DB338384E41A68414 /* MegaDBEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MegaDBEngine;
+		};
+		FDB39488E842384C6EC1F778 /* MegaDBEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MegaDBEngine;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 96277A6ACAC909DD484A902B /* Project object */;
+}

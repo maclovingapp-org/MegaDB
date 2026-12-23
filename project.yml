@@ -1,0 +1,123 @@
+name: MegaDB
+options:
+  bundleIdPrefix: com.macloving.megadb
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  xcodeVersion: "27.0"
+  developmentLanguage: en
+  defaultConfig: Debug
+
+configFiles:
+  Debug: Config/Shared.xcconfig
+  Release: Config/Shared.xcconfig
+
+settings:
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: -Onone
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+      DEBUG_INFORMATION_FORMAT: dwarf
+      ENABLE_TESTABILITY: YES
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: -O
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+      ENABLE_TESTABILITY: NO
+      VALIDATE_PRODUCT: YES
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+
+packages:
+  MegaDBEngine:
+    path: Packages/MegaDBEngine
+  MaclovingKit:
+    url: https://github.com/maclovingapp-org/macloving-kit
+    from: 1.0.0
+
+targets:
+  MegaDB:
+    type: application
+    platform: macOS
+    sources:
+      - path: MegaDB/App
+      - path: MegaDB/Models
+      - path: MegaDB/Design
+      - path: MegaDB/Views
+      - path: MegaDB/Features
+      - path: MegaDB/Resources/Assets.xcassets
+      - path: LICENSES.md
+        buildPhase: resources
+    dependencies:
+      - package: MegaDBEngine
+      - package: MaclovingKit
+        product: MaclovingKit
+      - package: MaclovingKit
+        product: MaclovingOnboarding
+    postBuildScripts:
+      - name: Thin Frameworks to arm64
+        script: '"$SRCROOT/Scripts/thin-frameworks.sh"'
+        basedOnDependencyAnalysis: false
+        showEnvVarsInLog: false
+    settings:
+      base:
+        PRODUCT_NAME: MegaDB
+        PRODUCT_BUNDLE_IDENTIFIER: com.macloving.megadb
+        INFOPLIST_FILE: MegaDB/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/MegaDB.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+        ENABLE_PREVIEWS: YES
+        COMBINE_HIDPI_IMAGES: YES
+
+  MegaDBEngineUnitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Packages/MegaDBEngine/Tests/MegaDBEngineTests
+    dependencies:
+      - package: MegaDBEngine
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.macloving.megadb.engine-tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  MegaDBTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: MegaDBTests
+    dependencies:
+      - target: MegaDB
+      - package: MegaDBEngine
+      - package: MaclovingKit
+        product: MaclovingKit
+      - package: MaclovingKit
+        product: MaclovingAbout
+      - package: MaclovingKit
+        product: MaclovingOnboarding
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.macloving.megadb.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MegaDB.app/Contents/MacOS/MegaDB"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  MegaDB:
+    build:
+      targets:
+        MegaDB: all
+        MegaDBEngineUnitTests: [test]
+        MegaDBTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - MegaDBEngineUnitTests
+        - MegaDBTests
+    archive:
+      config: Release
+    analyze:
+      config: Debug

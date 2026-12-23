@@ -1,0 +1,5 @@
+// Single source of truth for MegaDB's version.
+// Format: MAJOR.UPDATE.PATCH (e.g. 1.0.00).
+// Do not change during normal development; update only when preparing a release via Scripts/version.sh.
+MARKETING_VERSION = 1.1.01
+CURRENT_PROJECT_VERSION = 3

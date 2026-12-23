@@ -1,0 +1,5 @@
+// Copy to Config/Signing.local.xcconfig to override local signing for headless CI or ad-hoc builds.
+// CODE_SIGN_IDENTITY = -
+// CODE_SIGNING_REQUIRED = NO
+// CODE_SIGN_STYLE = Manual
+// DEVELOPMENT_TEAM =
