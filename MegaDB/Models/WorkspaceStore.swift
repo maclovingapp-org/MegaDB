@@ -126,6 +126,8 @@ final class OpenedSource: Identifiable {
     var tables: [TableReference] = []
     var isExpanded: Bool = true
     var indexingProgress: IndexingProgress
+    /// CSV edits not yet saved to the file. Closing the source or quitting asks about them first.
+    var unsavedEdits: Int = 0
     var indexTask: Task<Void, Never>?
 
     init(
@@ -340,8 +342,69 @@ final class WorkspaceStore {
     private static let recentFilesKey = "megadb.recentFilePaths"
     private static let savedQueriesKey = "megadb.savedQueries"
 
+    /// Every window's store, so quitting can find unsaved edits.
+    private static let openStores = NSHashTable<WorkspaceStore>.weakObjects()
+    static var all: [WorkspaceStore] { openStores.allObjects }
+
     init() {
         loadPersistedMetadata()
+        Self.openStores.add(self)
+    }
+
+    var sourcesWithUnsavedEdits: [OpenedSource] { sources.filter { $0.unsavedEdits > 0 } }
+
+    private func refreshUnsavedEdits(tab: WorkspaceTab, source: OpenedSource) async {
+        let count = await source.session.pendingCSVEditCount()
+        source.unsavedEdits = count
+        for other in tabs where other.sourceID == source.id { other.pendingCSVEdits = count }
+        tab.pendingCSVEdits = count
+    }
+
+    /// Saves every source with edits. False when one couldn't be saved.
+    func saveAllEdits() async -> Bool {
+        var saved = true
+        for source in sourcesWithUnsavedEdits {
+            do {
+                try await source.session.savePendingCSVEdits(to: nil)
+                source.unsavedEdits = 0
+            } catch {
+                bannerError = error.localizedDescription
+                saved = false
+            }
+        }
+        return saved
+    }
+
+    /// Closes a source the user asked to close, after asking about unsaved edits.
+    func requestCloseSource(_ source: OpenedSource) {
+        guard source.unsavedEdits > 0 else { closeSource(source); return }
+        switch UnsavedEditsAlert.run(files: [source.displayName]) {
+        case .save:
+            Task {
+                do {
+                    try await source.session.savePendingCSVEdits(to: nil)
+                    closeSource(source)
+                } catch {
+                    bannerError = error.localizedDescription
+                }
+            }
+        case .discard: closeSource(source)
+        case .cancel: break
+        }
+    }
+
+    /// Deletes a row the user asked to delete, after asking when Settings says so.
+    func requestDeleteRow(at globalRowIndex: Int, for tab: WorkspaceTab) {
+        guard let row = tab.cachedRow(at: globalRowIndex) else { return }
+        if settings.confirmBeforeRowDelete {
+            let alert = NSAlert()
+            alert.messageText = "Delete row \((globalRowIndex + 1).formatted())?"
+            alert.informativeText = "The row is removed from the database at once. You can’t undo this."
+            alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        Task { await deleteRow(at: globalRowIndex, for: tab, row: row) }
     }
 
     var activeTab: WorkspaceTab? {
@@ -530,6 +593,8 @@ final class WorkspaceStore {
                     guard let tab, let source else { return }
                     if let exact = try? await source.session.rowCount(for: tableRef, columns: cols, query: querySnapshot),
                        !Task.isCancelled {
+                        // Rows with gaps between their IDs were shown at estimated places until now.
+                        if exact != tab.totalRowCount { tab.invalidatePages() }
                         tab.totalRowCount = exact
                         tab.isRowCountExact = true
                         tab.rowCountRevision &+= 1
@@ -728,6 +793,8 @@ final class WorkspaceStore {
             if let cached = tab.cachedRow(at: rowIndex) {
                 tab.selectedRowData = cached
             } else {
+                // Not the last row's data: an edit would go to that row.
+                tab.selectedRowData = nil
                 requestPageIfNeeded(globalRowIndex: rowIndex, for: tab)
             }
         } else {
@@ -773,20 +840,28 @@ final class WorkspaceStore {
 
     // MARK: - Inline Editing & Save
 
-    func commitCellEdit(rowIndex: Int, columnIndex: Int, newText: String, for tab: WorkspaceTab) async {
+    /// Saves an edit. `row` is the row that was on screen when editing began: a sort, a filter or another edit may
+    /// have put a different row at `rowIndex` since.
+    func commitCellEdit(rowIndex: Int, columnIndex: Int, newText: String, for tab: WorkspaceTab, row startedOn: MegaDBEngine.TableRow? = nil) async {
         guard let source = source(for: tab.sourceID),
               columnIndex >= 0, columnIndex < tab.columns.count else { return }
         let col = tab.columns[columnIndex]
-        let existingRow = tab.cachedRow(at: rowIndex) ?? tab.selectedRowData
+        let existingRow = startedOn ?? tab.cachedRow(at: rowIndex) ?? tab.selectedRowData.flatMap { $0.rowIndex == rowIndex ? $0 : nil }
         guard let row = existingRow else { return }
 
         let newValue: CellValue
         if newText.isEmpty {
             newValue = .null
+        } else if source.format == .csv || source.format == .tsv {
+            // A text file keeps what was typed: 007 and 1.50 stay as they are.
+            newValue = .string(newText)
         } else {
             switch col.inferredType {
             case .integer: newValue = Int64(newText).map(CellValue.integer) ?? .string(newText)
-            case .real: newValue = Double(newText).map(CellValue.real) ?? .string(newText)
+            case .real:
+                // Text when a Double can't hold every digit (DECIMAL); the database converts it to the column's type.
+                let exact = Double(newText).flatMap { Decimal(string: newText, locale: Locale(identifier: "en_US_POSIX")) == Decimal(string: String($0), locale: Locale(identifier: "en_US_POSIX")) ? $0 : nil }
+                newValue = exact.map(CellValue.real) ?? .string(newText)
             case .boolean:
                 let lower = newText.lowercased()
                 if lower == "true" || lower == "1" { newValue = .boolean(true) }
@@ -798,7 +873,7 @@ final class WorkspaceStore {
 
         do {
             try await source.session.updateCell(table: tab.table, column: col, row: row, newValue: newValue)
-            tab.pendingCSVEdits = await source.session.pendingCSVEditCount()
+            await refreshUnsavedEdits(tab: tab, source: source)
             let page = rowIndex / WorkspaceTab.pageSize
             tab.pageCache.removeValue(forKey: page)
             await prefetchPage(pageIndex: page, for: tab, source: source)
@@ -815,7 +890,7 @@ final class WorkspaceStore {
         guard let source = source(for: tab.sourceID) else { return }
         do {
             try await source.session.insertRow(table: tab.table, columns: tab.columns)
-            tab.pendingCSVEdits = await source.session.pendingCSVEditCount()
+            await refreshUnsavedEdits(tab: tab, source: source)
             tab.totalRowCount += 1
             tab.rowCountRevision &+= 1
             let lastRow = max(0, tab.totalRowCount - 1)
@@ -829,9 +904,9 @@ final class WorkspaceStore {
         }
     }
 
-    func deleteRow(at globalRowIndex: Int, for tab: WorkspaceTab) async {
+    func deleteRow(at globalRowIndex: Int, for tab: WorkspaceTab, row chosen: MegaDBEngine.TableRow? = nil) async {
         guard let source = source(for: tab.sourceID),
-              let row = tab.cachedRow(at: globalRowIndex) else { return }
+              let row = chosen ?? tab.cachedRow(at: globalRowIndex) else { return }
         do {
             try await source.session.deleteRow(table: tab.table, row: row)
             tab.totalRowCount = max(0, tab.totalRowCount - 1)
@@ -854,7 +929,7 @@ final class WorkspaceStore {
         }
         do {
             try await source.session.savePendingCSVEdits(to: targetURL)
-            tab.pendingCSVEdits = await source.session.pendingCSVEditCount()
+            await refreshUnsavedEdits(tab: tab, source: source)
             if targetURL == nil {
                 // The file on disk is new: index it again, and search it again if a search or sort is on.
                 source.cancelIndexing()
@@ -871,7 +946,10 @@ final class WorkspaceStore {
     func revertPendingCSVEdits(for tab: WorkspaceTab) async {
         guard let source = source(for: tab.sourceID) else { return }
         await source.session.revertPendingCSVEdits()
-        tab.pendingCSVEdits = 0
+        await refreshUnsavedEdits(tab: tab, source: source)
+        let (count, exact) = (try? await source.session.fastEstimatedRowCount(for: tab.table, columns: tab.columns, query: tab.queryState)) ?? (tab.totalRowCount, tab.isRowCountExact)
+        tab.totalRowCount = count
+        tab.isRowCountExact = exact
         tab.invalidatePages()
         await prefetchPage(pageIndex: 0, for: tab, source: source)
         showToast("Reverted edits")
@@ -881,6 +959,7 @@ final class WorkspaceStore {
         guard let source = source(for: tab.sourceID) else { return }
         source.cancelIndexing()
         await source.session.updateCSVOptions(newOptions)
+        await refreshUnsavedEdits(tab: tab, source: source)
         tab.csvOptions = newOptions
         await loadTableMetadataAndFirstPage(tab: tab, source: source)
         startCSVIndexing(for: tab, source: source)
@@ -989,15 +1068,7 @@ final class WorkspaceStore {
                 let table = tab.table
                 let query = tab.queryState
                 let session = source.session
-                let total = tab.isRowCountExact
-                    ? tab.totalRowCount
-                    : (try await session.rowCount(for: table, columns: cols, query: query))
-                try await DataExporter.export(
-                    columns: cols, rowCount: total, tableName: table.name,
-                    format: format, destinationURL: destURL
-                ) { range in
-                    try await session.fetchRows(for: table, columns: cols, range: range, query: query)
-                }
+                try await session.export(table: table, columns: cols, query: query, format: format, to: destURL)
             }
             showToast("Exported \(format.rawValue) to \(destURL.lastPathComponent)")
         } catch {
@@ -1114,6 +1185,27 @@ final class WorkspaceStore {
     private func persistSavedQueries() {
         if let encoded = try? JSONEncoder().encode(savedQueries) {
             UserDefaults.standard.set(encoded, forKey: Self.savedQueriesKey)
+        }
+    }
+}
+
+// MARK: - Unsaved Edits
+
+@MainActor
+enum UnsavedEditsAlert {
+    enum Choice { case save, discard, cancel }
+
+    static func run(files: [String]) -> Choice {
+        let alert = NSAlert()
+        alert.messageText = files.count == 1 ? "Save the changes to “\(files[0])”?" : "Save the changes to \(files.count) files?"
+        alert.informativeText = "Your edits are lost if you don’t save them."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don’t Save").hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .save
+        case .alertThirdButtonReturn: return .discard
+        default: return .cancel
         }
     }
 }

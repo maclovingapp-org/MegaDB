@@ -595,11 +595,13 @@ struct MegaTableView: NSViewRepresentable {
                 return
             }
 
-            guard let cell = tableView.view(atColumn: col, row: localRow, makeIfNecessary: false) as? MegaCellView else { return }
-            let currentRaw = parent.tab.cachedRow(at: globalRow)?.values[safe: dataColIdx]?.rawStringValue ?? ""
+            guard let cell = tableView.view(atColumn: col, row: localRow, makeIfNecessary: false) as? MegaCellView,
+                  let row = parent.tab.cachedRow(at: globalRow) else { return }
+            let currentRaw = row.values[safe: dataColIdx]?.rawStringValue ?? ""
             cell.label.stringValue = currentRaw
             cell.label.isEditable = true
             cell.editGlobalRow = globalRow
+            cell.editRow = row
             cell.editColumnIndex = dataColIdx
             tableView.window?.makeFirstResponder(cell.label)
         }
@@ -610,12 +612,14 @@ struct MegaTableView: NSViewRepresentable {
             field.isEditable = false
             let globalRow = cell.editGlobalRow
             let col = cell.editColumnIndex
-            guard globalRow >= 0, col >= 0 else { return }
+            guard globalRow >= 0, col >= 0, let row = cell.editRow else { return }
+            cell.editGlobalRow = -1
+            cell.editRow = nil
             let editedText = field.stringValue
-            let original = parent.tab.cachedRow(at: globalRow)?.values[safe: col]?.rawStringValue ?? ""
+            let original = row.values[safe: col]?.rawStringValue ?? ""
             guard editedText != original else { return }
             Task {
-                await parent.store.commitCellEdit(rowIndex: globalRow, columnIndex: col, newText: editedText, for: parent.tab)
+                await parent.store.commitCellEdit(rowIndex: globalRow, columnIndex: col, newText: editedText, for: parent.tab, row: row)
             }
         }
 
@@ -637,13 +641,7 @@ struct MegaTableView: NSViewRepresentable {
             var lines: [String] = []
             for localR in localRows {
                 if let rowData = parent.tab.cachedRow(at: parent.tab.windowStartRow + localR) {
-                    let line = rowData.values.map { cell -> String in
-                        let s = cell.rawStringValue
-                        if s.contains(",") || s.contains("\"") || s.contains("\n") {
-                            return "\"\(s.replacingOccurrences(of: "\"", with: "\"\""))\""
-                        }
-                        return s
-                    }.joined(separator: ",")
+                    let line = rowData.values.map { DataExporter.csvField($0.rawStringValue) }.joined(separator: ",")
                     lines.append(line)
                 }
             }
@@ -714,7 +712,7 @@ struct MegaTableView: NSViewRepresentable {
         @objc private func contextCopyRowCSV(_ sender: NSMenuItem) {
             guard let row = sender.representedObject as? Int,
                   let rowData = parent.tab.cachedRow(at: row) else { return }
-            let csv = rowData.values.map { $0.rawStringValue }.joined(separator: ",")
+            let csv = rowData.values.map { DataExporter.csvField($0.rawStringValue) }.joined(separator: ",")
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(csv, forType: .string)
             parent.store.showToast("Copied row as CSV")
@@ -755,7 +753,7 @@ struct MegaTableView: NSViewRepresentable {
 
         @objc private func contextDeleteRow(_ sender: NSMenuItem) {
             guard let row = sender.representedObject as? Int else { return }
-            Task { await parent.store.deleteRow(at: row, for: parent.tab) }
+            parent.store.requestDeleteRow(at: row, for: parent.tab)
         }
 
         private func columnIndex(from id: NSUserInterfaceItemIdentifier) -> Int? {
@@ -910,6 +908,8 @@ final class MegaCellView: NSTableCellView {
     let label: NSTextField
     var editGlobalRow: Int = -1
     var editColumnIndex: Int = -1
+    /// The row as it was when editing began.
+    var editRow: MegaDBEngine.TableRow?
     var isActiveInspectedCell: Bool = false {
         didSet {
             if oldValue != isActiveInspectedCell { needsDisplay = true }

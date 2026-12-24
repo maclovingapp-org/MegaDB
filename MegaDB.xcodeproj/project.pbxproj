@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		051F52D44D0EE7ECAD5A3041 /* SQLConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E4A37267C77553E5959E3BB /* SQLConsoleView.swift */; };
 		1009DECAEC582127E57DB81E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA2099BA864DE8FD1EFA8243 /* Assets.xcassets */; };
+		1900F56DEEC49DE88BFA3148 /* DataIntegrityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327424060F7354AA671269A4 /* DataIntegrityTests.swift */; };
 		199738D8C6FDB885777C8472 /* MaclovingKit in Frameworks */ = {isa = PBXBuildFile; productRef = D15377122029306008DA5D3F /* MaclovingKit */; };
 		1F46DC4C5D78CF76D30962EB /* MegaDBEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2F65D34E60756887A8CBF4 /* MegaDBEngineTests.swift */; };
 		249D6DAD8F9940C72C0D6B60 /* SettingsWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2214664BFDD7A1075D5ACC2 /* SettingsWindowView.swift */; };
@@ -21,6 +22,7 @@
 		55B999102147E99E23017B34 /* LICENSES.md in Resources */ = {isa = PBXBuildFile; fileRef = 3F4C1EA40273B955E9309E8A /* LICENSES.md */; };
 		5DDA5D6D3338F24DA3050734 /* MaclovingTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97077A20E2EDEC464F87CBB8 /* MaclovingTokens.swift */; };
 		6005117AEC2A4420131102F9 /* MegaDBOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53BF73361090C7F358744F13 /* MegaDBOnboarding.swift */; };
+		712C1DA41508995FB120E792 /* CSVSaveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFFFE65FA67782A7D5F9DA3 /* CSVSaveTests.swift */; };
 		894B7F642E3A97F1BFB33FBE /* MegaDBTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35B75CA34754E0D78755224E /* MegaDBTests.swift */; };
 		93AED21130B3649E0A7452B4 /* MegaDBApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F8F2126E3987573BFBFF4F0 /* MegaDBApp.swift */; };
 		97CC879704C0A00832F99DAA /* MaclovingAbout in Frameworks */ = {isa = PBXBuildFile; productRef = 73863EBB27257ECCEB80078F /* MaclovingAbout */; };
@@ -46,6 +48,8 @@
 		03044C6BE42AAF89DB0A11C0 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		1F8F2126E3987573BFBFF4F0 /* MegaDBApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MegaDBApp.swift; sourceTree = "<group>"; };
 		2352E6ABF417CAD46D3A91F5 /* InspectorPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorPanelView.swift; sourceTree = "<group>"; };
+		2EFFFE65FA67782A7D5F9DA3 /* CSVSaveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CSVSaveTests.swift; sourceTree = "<group>"; };
+		327424060F7354AA671269A4 /* DataIntegrityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataIntegrityTests.swift; sourceTree = "<group>"; };
 		35B75CA34754E0D78755224E /* MegaDBTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MegaDBTests.swift; sourceTree = "<group>"; };
 		3F4C1EA40273B955E9309E8A /* LICENSES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = LICENSES.md; sourceTree = "<group>"; };
 		4A90F8241C0FB59CE82EE357 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
@@ -143,6 +147,8 @@
 		36119D2FCCB015E712301B70 /* MegaDBEngineTests */ = {
 			isa = PBXGroup;
 			children = (
+				2EFFFE65FA67782A7D5F9DA3 /* CSVSaveTests.swift */,
+				327424060F7354AA671269A4 /* DataIntegrityTests.swift */,
 				EB2F65D34E60756887A8CBF4 /* MegaDBEngineTests.swift */,
 			);
 			path = MegaDBEngineTests;
@@ -446,6 +452,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				712C1DA41508995FB120E792 /* CSVSaveTests.swift in Sources */,
+				1900F56DEEC49DE88BFA3148 /* DataIntegrityTests.swift in Sources */,
 				1F46DC4C5D78CF76D30962EB /* MegaDBEngineTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

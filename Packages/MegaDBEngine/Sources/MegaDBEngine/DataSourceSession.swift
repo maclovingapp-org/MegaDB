@@ -238,9 +238,13 @@ public actor DataSourceSession {
     ) async throws -> Int {
         switch backend {
         case .csv(let engine):
-            return await engine.applyQuery(query, onProgress: onProgress)
+            let count = await engine.applyQuery(query, onProgress: onProgress)
+            if await engine.isSortTooLarge { throw Self.sortTooLarge }
+            return count
         case .json(let engine):
-            return await engine.applyQuery(query)
+            let count = await engine.applyQuery(query)
+            if await engine.isSortTooLarge { throw Self.sortTooLarge }
+            return count
         case .sqlite(let engine):
             return try await engine.rowCount(for: table.name, columns: columns, query: query)
         case .duckdb(let engine):
@@ -251,7 +255,7 @@ public actor DataSourceSession {
         case .sqlDump(let engine):
             return try await engine.sqlite.rowCount(for: table.name, columns: columns, query: query)
         case .xlsx(let engine):
-            return await engine.fetchRows(sheetName: table.name, query: query).count
+            return await engine.rowCount(sheetName: table.name, query: query)
         }
     }
 
@@ -280,7 +284,7 @@ public actor DataSourceSession {
         case .parquet(let engine, let viewName):
             return (try await engine.rowCount(for: DuckDBEngine.quoteIdentifier(viewName), columns: columns, query: query), true)
         case .xlsx(let engine):
-            return (await engine.fetchRows(sheetName: table.name, query: query).count, true)
+            return (await engine.rowCount(sheetName: table.name, query: query), true)
         }
     }
 
@@ -300,7 +304,7 @@ public actor DataSourceSession {
         case .sqlDump(let engine):
             return try await engine.sqlite.rowCount(for: table.name, columns: columns, query: query)
         case .xlsx(let engine):
-            return await engine.fetchRows(sheetName: table.name, query: query).count
+            return await engine.rowCount(sheetName: table.name, query: query)
         }
     }
 
@@ -337,10 +341,55 @@ public actor DataSourceSession {
         case .sqlDump(let engine):
             return try await engine.sqlite.fetchRows(for: table.name, columns: columns, range: range, query: query, includeRowID: false)
         case .xlsx(let engine):
-            let all = await engine.fetchRows(sheetName: table.name, query: query)
-            let clampedUpper = min(all.count, range.upperBound)
-            guard range.lowerBound < clampedUpper else { return [] }
-            return Array(all[range.lowerBound..<clampedUpper])
+            return await engine.fetchRows(sheetName: table.name, query: query, range: range)
+        }
+    }
+
+    private static let sortTooLarge = MegaDBError.unsupportedFormat(
+        "sorting more than \(MegaCSVEngine.maxSortedRows.formatted()) rows. Filter the table first, or sort in the SQL console with ORDER BY and LIMIT."
+    )
+
+    // MARK: - Export
+
+    /// Writes every row of the table, as searched, filtered and sorted, to a file.
+    public func export(table: TableReference, columns: [ColumnDescriptor], query: TableQueryState, format: ExportFormat, to destination: URL) async throws {
+        var batchSize = 2048
+        var source: (duck: DuckDBEngine, name: String)?
+        var sqlite: SQLiteEngine?
+        switch backend {
+        case .sqlite(let engine): sqlite = engine
+        case .sqlDump(let engine): sqlite = engine.sqlite
+        case .duckdb(let engine): source = (engine, DuckDBEngine.qualifiedName(schema: table.schema, table: table.name))
+        case .parquet(let engine, let viewName): source = (engine, DuckDBEngine.quoteIdentifier(viewName))
+        case .csv, .json:
+            // Rows that aren't indexed yet would be missing.
+            try await prepareIndex { _ in }
+            try Task.checkCancellation()
+        case .xlsx: break
+        }
+
+        if let sqlite {
+            let stream = try await sqlite.makeRowStream(tableName: table.name, columns: columns, query: query)
+            try await DataExporter.export(columns: columns, rowCount: Int.max, tableName: table.name, format: format, destinationURL: destination) { range in
+                try stream.next(range.count)
+            }
+            return
+        }
+        if let source {
+            if format == .parquet {
+                try await DataExporter.replacing(destination) { url in
+                    try await source.duck.exportToParquet(qualifiedSource: source.name, columns: columns, query: query, destinationURL: url)
+                }
+                return
+            }
+            // Each batch starts over from the first row, so fewer, larger ones.
+            batchSize = 50_000
+        }
+        let total = try await rowCount(for: table, columns: columns, query: query)
+        try await DataExporter.export(
+            columns: columns, rowCount: total, tableName: table.name, format: format, destinationURL: destination, batchSize: batchSize
+        ) { range in
+            try await self.fetchRows(for: table, columns: columns, range: range, query: query)
         }
     }
 

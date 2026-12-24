@@ -17,8 +17,13 @@ public actor JSONDataEngine {
     private var fd: Int32 = -1
     private var checkpoints: [UInt64] = []
     private var inMemoryRows: [[CellValue]]?
-    private var filteredIndices: [Int]?
-    private var sortedIndices: [Int]?
+    /// Rows of the current search, filter or sort: byte offsets for JSON Lines, indexes for a JSON file.
+    private var matchedRows: [UInt64]?
+    /// The last query asked to sort more rows than fit in memory, and nothing was sorted.
+    public private(set) var isSortTooLarge = false
+    /// The lines of recently read stretches of `checkpointStride` rows, by checkpoint.
+    private var blocks: [(checkpoint: Int, lines: [Data])] = []
+    private static let maxLineBytes = 1 << 30
 
     public init(url: URL) throws {
         self.url = url
@@ -61,16 +66,22 @@ public actor JSONDataEngine {
         fd: Int32,
         fileSize: UInt64
     ) -> (columns: [ColumnDescriptor], checkpoints: [UInt64], indexedRowCount: Int, isFullyIndexed: Bool) {
-        let probeLen = Int(min(UInt64(512 * 1024), fileSize))
-        let probe = Self.preadData(fd: fd, offset: 0, length: probeLen)
-        let lines = probe.split(separator: 0x0A, omittingEmptySubsequences: true)
+        var probeLen = Int(min(UInt64(512 * 1024), fileSize))
+        var lines: [Data] = []
+        while true {
+            let probe = Self.preadData(fd: fd, offset: 0, length: probeLen)
+            let isEOF = UInt64(probeLen) >= fileSize
+            lines = Self.completeLines(in: probe, isEOF: isEOF, limit: Int.max).lines
+            if !lines.isEmpty || isEOF || probeLen >= Self.maxLineBytes { break }
+            probeLen = Int(min(UInt64(probeLen * 4), fileSize))
+        }
 
         var orderedKeys: [String] = []
         var keySet: Set<String> = []
         var sampleMaps: [[String: Any]] = []
 
         for line in lines.prefix(100) {
-            if let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] {
+            if let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                 sampleMaps.append(obj)
                 for key in obj.keys.sorted() where !keySet.contains(key) {
                     keySet.insert(key)
@@ -115,7 +126,7 @@ public actor JSONDataEngine {
 
         var orderedKeys: [String] = []
         var keySet: Set<String> = []
-        for obj in objects.prefix(500) {
+        for obj in objects {
             for key in obj.keys.sorted() where !keySet.contains(key) {
                 keySet.insert(key)
                 orderedKeys.append(key)
@@ -193,98 +204,157 @@ public actor JSONDataEngine {
     }
 
     public var effectiveTotalRowCount: Int {
-        filteredIndices?.count ?? sortedIndices?.count ?? indexedRowCount
+        matchedRows?.count ?? indexedRowCount
     }
 
     public func fetchRow(at displayIndex: Int) -> TableRow? {
         guard displayIndex >= 0 else { return nil }
-        let actualIndex: Int
-        if let mapped = filteredIndices ?? sortedIndices {
-            guard displayIndex < mapped.count else { return nil }
-            actualIndex = mapped[displayIndex]
-        } else {
-            actualIndex = displayIndex
+        if let matchedRows {
+            guard displayIndex < matchedRows.count else { return nil }
+            if let mem = inMemoryRows { return TableRow(rowIndex: displayIndex, values: mem[Int(matchedRows[displayIndex])]) }
+            return readLine(at: matchedRows[displayIndex]).map { row(from: $0, displayIndex: displayIndex) }
         }
-
         if let mem = inMemoryRows {
-            guard actualIndex < mem.count else { return nil }
-            return TableRow(rowIndex: displayIndex, values: mem[actualIndex])
+            guard displayIndex < mem.count else { return nil }
+            return TableRow(rowIndex: displayIndex, values: mem[displayIndex])
         }
-
-        return readJSONLRow(at: actualIndex, displayIndex: displayIndex)
+        guard displayIndex < indexedRowCount else { return nil }
+        let lines = block(displayIndex / Self.checkpointStride)
+        let offset = displayIndex % Self.checkpointStride
+        return offset < lines.count ? row(from: lines[offset], displayIndex: displayIndex) : nil
     }
 
-    private func readJSONLRow(at rowIndex: Int, displayIndex: Int) -> TableRow? {
-        let cpIdx = rowIndex / Self.checkpointStride
-        guard cpIdx < checkpoints.count else { return nil }
-        let startByte = checkpoints[cpIdx]
-        let toSkip = rowIndex - cpIdx * Self.checkpointStride
+    /// The rows from one checkpoint to the next, read once for all of them.
+    private func block(_ checkpoint: Int) -> [Data] {
+        guard checkpoint < checkpoints.count else { return [] }
+        let expected = min(Self.checkpointStride, indexedRowCount - checkpoint * Self.checkpointStride)
+        if let cached = blocks.first(where: { $0.checkpoint == checkpoint }), cached.lines.count >= expected { return cached.lines }
+        blocks.removeAll { $0.checkpoint == checkpoint }
+        var lines: [Data] = []
+        forEachLine(from: checkpoints[checkpoint], limit: Self.checkpointStride) { line, _ in lines.append(line) }
+        blocks.append((checkpoint, lines))
+        if blocks.count > 4 { blocks.removeFirst() }
+        return lines
+    }
 
-        let readLen = Int(min(UInt64(max(65536, (toSkip + 4) * 1024)), fileSize - startByte))
-        let chunk = Self.preadData(fd: fd, offset: startByte, length: readLen)
-        let lines = chunk.split(separator: 0x0A, omittingEmptySubsequences: true)
-        guard toSkip < lines.count else { return nil }
-        let lineData = Data(lines[toSkip])
+    private func readLine(at offset: UInt64) -> Data? {
+        var result: Data?
+        forEachLine(from: offset, limit: 1, window: 16 * 1024) { line, _ in result = line }
+        return result
+    }
 
-        if let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] {
-            let values = columns.map { Self.convertJSONValue(obj[$0.name]) }
-            return TableRow(rowIndex: displayIndex, values: values)
-        } else {
-            let text = String(decoding: lineData, as: UTF8.self)
-            var values = Array(repeating: CellValue.null, count: columns.count)
-            if !values.isEmpty { values[0] = .string(text) }
-            return TableRow(rowIndex: displayIndex, values: values)
+    /// Calls `body` with each line that isn't blank and its byte offset.
+    private func forEachLine(from start: UInt64, limit: Int, window: Int = 1024 * 1024, _ body: (Data, UInt64) -> Void) {
+        var position = start
+        var remaining = limit
+        var size = window
+        while remaining > 0, position < fileSize {
+            let data = Self.preadData(fd: fd, offset: position, length: Int(min(UInt64(size), fileSize - position)))
+            guard !data.isEmpty else { return }
+            let isEOF = position + UInt64(data.count) >= fileSize
+            let (lines, offsets, consumed) = Self.completeLines(in: data, isEOF: isEOF, limit: remaining)
+            for (line, offset) in zip(lines, offsets) { body(line, position + UInt64(offset)) }
+            remaining -= lines.count
+            if consumed == 0 {
+                // One line longer than the window: read more of it.
+                if isEOF || size >= Self.maxLineBytes { return }
+                size *= 4
+            } else {
+                position += UInt64(consumed)
+                size = window
+            }
         }
+    }
+
+    /// Splits off whole lines; the last one counts only at the end of the file. Blank lines are left out, as in the index.
+    private static func completeLines(in data: Data, isEOF: Bool, limit: Int) -> (lines: [Data], offsets: [Int], consumed: Int) {
+        var lines: [Data] = [], offsets: [Int] = []
+        var consumed = 0
+        data.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            let count = raw.count
+            while consumed < count, lines.count < limit {
+                let end: Int
+                if let feed = memchr(base + consumed, 0x0A, count - consumed) {
+                    end = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(feed))
+                } else if isEOF {
+                    end = count
+                } else {
+                    return
+                }
+                let line = UnsafeBufferPointer(start: base + consumed, count: end - consumed)
+                if line.contains(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D }) {
+                    lines.append(Data(line))
+                    offsets.append(consumed)
+                }
+                consumed = min(count, end + 1)
+            }
+        }
+        return (lines, offsets, consumed)
+    }
+
+    private func row(from line: Data, displayIndex: Int) -> TableRow {
+        if let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+            return TableRow(rowIndex: displayIndex, values: columns.map { Self.convertJSONValue(obj[$0.name]) })
+        }
+        var values = Array(repeating: CellValue.null, count: columns.count)
+        if !values.isEmpty { values[0] = .string(String(decoding: line, as: UTF8.self)) }
+        return TableRow(rowIndex: displayIndex, values: values)
+    }
+
+    /// The rows from one checkpoint to the next, with what identifies each in `matchedRows`.
+    private func stretch(from start: UInt64) -> [(id: UInt64, row: TableRow)] {
+        if let mem = inMemoryRows {
+            return (Int(start)..<min(mem.count, Int(start) + Self.checkpointStride)).map { (UInt64($0), TableRow(rowIndex: $0, values: mem[$0])) }
+        }
+        var result: [(id: UInt64, row: TableRow)] = []
+        forEachLine(from: start, limit: Self.checkpointStride) { line, offset in result.append((offset, row(from: line, displayIndex: 0))) }
+        return result
     }
 
     public func applyQuery(_ query: TableQueryState) async -> Int {
         let search = query.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeFilters = query.activeFilters
+        isSortTooLarge = false
         if search.isEmpty && activeFilters.isEmpty && query.sort == nil {
-            filteredIndices = nil
-            sortedIndices = nil
+            matchedRows = nil
             return indexedRowCount
         }
 
-        let limit = min(indexedRowCount, 500_000)
-        var matched: [(Int, CellValue?)] = []
+        var matched: [UInt64] = []
+        var keyed: [(row: UInt64, key: SortKey)] = []
         let sortCol = query.sort?.columnIndex
+        let isMatch = { (row: TableRow) -> Bool in
+            if !search.isEmpty, !row.values.contains(where: { !$0.isNull && $0.rawStringValue.localizedCaseInsensitiveContains(search) }) { return false }
+            return activeFilters.allSatisfy { $0.matches($0.columnIndex < row.values.count ? row.values[$0.columnIndex] : .null) }
+        }
 
-        for idx in 0..<limit {
-            if Task.isCancelled { break }
-            guard let row = (inMemoryRows != nil ? TableRow(rowIndex: idx, values: inMemoryRows![idx]) : readJSONLRow(at: idx, displayIndex: idx)) else { continue }
-
-            if !search.isEmpty {
-                let hit = row.values.contains { !$0.isNull && $0.rawStringValue.localizedCaseInsensitiveContains(search) }
-                if !hit { continue }
-            }
-            if !activeFilters.isEmpty {
-                var ok = true
-                for f in activeFilters {
-                    let c = f.columnIndex < row.values.count ? row.values[f.columnIndex] : .null
-                    if !f.matches(c) { ok = false; break }
+        let stretches = inMemoryRows != nil ? stride(from: 0, to: indexedRowCount, by: Self.checkpointStride).map { UInt64($0) } : checkpoints
+        for start in stretches {
+            if Task.isCancelled { return effectiveTotalRowCount }
+            for (id, row) in stretch(from: start) where isMatch(row) {
+                if let sortCol {
+                    keyed.append((id, SortKey(sortCol < row.values.count ? row.values[sortCol] : .null)))
+                } else {
+                    matched.append(id)
                 }
-                if !ok { continue }
             }
-            let key = sortCol.flatMap { $0 < row.values.count ? row.values[$0] : .null }
-            matched.append((idx, key))
+            if keyed.count > MegaCSVEngine.maxSortedRows {
+                isSortTooLarge = true
+                matchedRows = nil
+                return indexedRowCount
+            }
+            // Let the table read its rows between stretches of a long search.
+            await Task.yield()
         }
 
         if let sort = query.sort {
-            matched.sort { a, b in
-                let cmp = CellValue.compare(a.1 ?? .null, b.1 ?? .null)
-                return sort.ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
-            }
+            SortKey.sort(&keyed, ascending: sort.ascending)
+            matched = keyed.map(\.row)
         }
-        let ids = matched.map(\.0)
-        if !search.isEmpty || !activeFilters.isEmpty {
-            filteredIndices = ids
-            sortedIndices = nil
-        } else {
-            filteredIndices = nil
-            sortedIndices = ids
-        }
-        return ids.count
+        guard !Task.isCancelled else { return effectiveTotalRowCount }
+        matchedRows = matched
+        return matched.count
     }
 
     public func computeColumnStatistics(columnIndex: Int, maxSampleRows: Int = 50_000) -> ColumnStatistics {

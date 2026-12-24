@@ -156,7 +156,7 @@ struct SidebarView: View {
                 Spacer(minLength: 4)
                 if hoveredSourceID == source.id {
                     Button {
-                        store.closeSource(source)
+                        store.requestCloseSource(source)
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
@@ -245,7 +245,7 @@ struct SidebarView: View {
         }
         Divider()
         Button("Close Source", role: .destructive) {
-            store.closeSource(source)
+            store.requestCloseSource(source)
         }
     }
 

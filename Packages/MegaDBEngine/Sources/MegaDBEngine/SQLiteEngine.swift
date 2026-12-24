@@ -38,13 +38,37 @@ public actor SQLiteEngine {
 
     /// Cached per-table rowid metadata for instant O(log N) keyset pagination.
     private struct TableKeysetMeta {
-        let hasRowID: Bool
+        /// The name that reaches the real rowid: `_rowid_`, or another alias when a column has taken that one.
+        let rowIDName: String?
         let minRowID: Int64?
         let maxRowID: Int64?
-        let isDenseRowID: Bool
         /// Known `(rowIndex -> rowid)` anchors discovered during scrolling.
         var pageStartRowIDs: [Int: Int64] = [:]
+        /// Every `anchorStride`th row of the counted table, in order. Until it is there, deep jumps are estimates.
+        var anchors: [RowAnchor]?
+
+        var hasRowID: Bool { rowIDName != nil }
+
+        /// Rows after `rowID` moved by one because it was deleted (-1) or inserted (+1).
+        mutating func shift(after rowID: Int64, by delta: Int) {
+            pageStartRowIDs.removeAll()
+            anchors = anchors?.compactMap { a in
+                if a.rowID == rowID { return delta < 0 ? nil : a }
+                return a.rowID > rowID ? RowAnchor(index: a.index + delta, rowID: a.rowID) : a
+            }
+        }
     }
+
+    private struct RowAnchor: Sendable {
+        var index: Int
+        var rowID: Int64
+    }
+
+    private static let anchorStride = 4096
+    /// SQLite's counter of changes made by other connections, when the cached metadata was read.
+    private var dataVersion: Int64?
+    /// Counts this engine's own changes, so a count that was running meanwhile isn't trusted for positions.
+    private var writes = 0
 
     private var keysetCache: [String: TableKeysetMeta] = [:]
 
@@ -94,7 +118,8 @@ public actor SQLiteEngine {
 
     private static func configureReadOptimizations(_ handle: OpaquePointer) {
         sqlite3_busy_timeout(handle, 3000)
-        sqlite3_exec(handle, "PRAGMA mmap_size = 268435456; PRAGMA cache_size = -65536; PRAGMA temp_store = MEMORY;", nil, nil, nil)
+        // trusted_schema: views and triggers inside an opened file may not call functions with side effects.
+        sqlite3_exec(handle, "PRAGMA mmap_size = 268435456; PRAGMA cache_size = -65536; PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF;", nil, nil, nil)
     }
 
     /// Opens an independent read-only connection for off-actor background queries (exact counts, stats, SQL console).
@@ -162,37 +187,48 @@ public actor SQLiteEngine {
         ensureKeysetMeta(for: tableName).hasRowID
     }
 
+    /// The rowid alias no column of the table uses, or nil for views and WITHOUT ROWID tables.
+    private static func rowIDName(for tableName: String, on db: OpaquePointer) -> String? {
+        let q = quoteIdentifier(tableName)
+        guard let info = try? executePrepared(on: db, sql: "PRAGMA table_xinfo(\(q))", bindings: [], maxRows: 4096) else { return nil }
+        let taken = Set(info.rows.compactMap { $0.values.count > 1 ? $0.values[1].rawStringValue.lowercased() : nil })
+        guard let name = ["_rowid_", "rowid", "oid"].first(where: { !taken.contains($0) }) else { return nil }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        return sqlite3_prepare_v2(db, "SELECT \(name) FROM \(q) LIMIT 0", -1, &stmt, nil) == SQLITE_OK ? name : nil
+    }
+
     private func ensureKeysetMeta(for tableName: String) -> TableKeysetMeta {
         if let cached = keysetCache[tableName] { return cached }
-        guard let db else {
-            return TableKeysetMeta(hasRowID: false, minRowID: nil, maxRowID: nil, isDenseRowID: false)
-        }
-        let q = Self.quoteIdentifier(tableName)
-        var stmt: OpaquePointer?
-        let ok = sqlite3_prepare_v2(db, "SELECT MIN(_rowid_), MAX(_rowid_) FROM \(q)", -1, &stmt, nil) == SQLITE_OK
-        guard ok, let stmt else {
-            if let stmt { sqlite3_finalize(stmt) }
-            let meta = TableKeysetMeta(hasRowID: false, minRowID: nil, maxRowID: nil, isDenseRowID: false)
-            keysetCache[tableName] = meta
+        guard let db, let rowID = Self.rowIDName(for: tableName, on: db) else {
+            let meta = TableKeysetMeta(rowIDName: nil, minRowID: nil, maxRowID: nil)
+            if db != nil { keysetCache[tableName] = meta }
             return meta
         }
-        defer { sqlite3_finalize(stmt) }
-
-        var minID: Int64?
-        var maxID: Int64?
-        if sqlite3_step(stmt) == SQLITE_ROW {
-            if sqlite3_column_type(stmt, 0) == SQLITE_INTEGER { minID = sqlite3_column_int64(stmt, 0) }
-            if sqlite3_column_type(stmt, 1) == SQLITE_INTEGER { maxID = sqlite3_column_int64(stmt, 1) }
+        // Two lookups: SQLite reads MIN and MAX together by scanning the whole table.
+        let q = Self.quoteIdentifier(tableName)
+        func edge(_ function: String) -> Int64? {
+            guard let row = try? Self.executePrepared(on: db, sql: "SELECT \(function)(\(rowID)) FROM \(q)", bindings: [], maxRows: 1).rows.first,
+                  case .integer(let id)? = row.values.first else { return nil }
+            return id
         }
-        let span = (minID != nil && maxID != nil) ? (maxID! - minID! + 1) : 0
-        let meta = TableKeysetMeta(
-            hasRowID: true,
-            minRowID: minID,
-            maxRowID: maxID,
-            isDenseRowID: span > 0
-        )
+        let meta = TableKeysetMeta(rowIDName: rowID, minRowID: edge("MIN"), maxRowID: edge("MAX"))
         keysetCache[tableName] = meta
         return meta
+    }
+
+    /// Forgets row positions when another connection or app has changed the file.
+    private func dropStaleMetadata() {
+        guard let db, let row = try? Self.executePrepared(on: db, sql: "PRAGMA data_version", bindings: [], maxRows: 1).rows.first,
+              case .integer(let version)? = row.values.first else { return }
+        if let dataVersion, dataVersion != version { keysetCache.removeAll() }
+        dataVersion = version
+    }
+
+    /// Rowids can span more than an Int64 holds.
+    private static func span(_ minID: Int64, _ maxID: Int64) -> Int {
+        let (difference, overflow) = maxID.subtractingReportingOverflow(minID)
+        return overflow || difference == Int64.max ? Int.max : max(0, Int(difference) + 1)
     }
 
     // MARK: - Instant Estimated Row Count & Off-Actor Exact Count
@@ -205,7 +241,7 @@ public actor SQLiteEngine {
             guard let minID = meta.minRowID, let maxID = meta.maxRowID else {
                 return (0, true)
             }
-            let span = Int(max(0, maxID - minID + 1))
+            let span = Self.span(minID, maxID)
             if span <= 50_000 {
                 let exact = try rowCountSync(for: tableName, columns: [], query: TableQueryState())
                 return (exact, true)
@@ -214,7 +250,8 @@ public actor SQLiteEngine {
             if let statCount = queryStat1RowCount(for: tableName) {
                 return (statCount, false)
             }
-            return (span, false)
+            // Nobody has more rows than this; a few extreme rowids would claim it.
+            return (min(span, 1_000_000_000_000), false)
         }
         // Views or WITHOUT ROWID tables: check if <= 5000 rows quickly
         let probe = try executeSQL("SELECT COUNT(*) FROM (SELECT 1 FROM \(Self.quoteIdentifier(tableName)) LIMIT 5001)", maxRows: 1)
@@ -248,8 +285,11 @@ public actor SQLiteEngine {
         let (whereClause, bindings) = Self.buildWhereClause(columns: columns, query: query)
         let sql = "SELECT COUNT(*) FROM \(quoted)\(whereClause)"
         let interruptBox = SQLiteInterruptBox()
+        dropStaleMetadata()
+        let meta = whereClause.isEmpty ? ensureKeysetMeta(for: tableName) : nil
+        let version = dataVersion, writesBefore = writes
 
-        let task = Task.detached(priority: .utility) { () throws -> Int in
+        let task = Task.detached(priority: .utility) { () throws -> (Int, [RowAnchor]?) in
             let ro = try Self.openReadOnlyConnection(path: dbPath)
             interruptBox.attach(ro)
             defer {
@@ -257,17 +297,52 @@ public actor SQLiteEngine {
                 sqlite3_close(ro)
             }
             let res = try Self.executePrepared(on: ro, sql: sql, bindings: bindings, maxRows: 1)
-            if let first = res.rows.first?.values.first, case .integer(let n) = first {
-                return Int(n)
-            }
-            return 0
+            guard let first = res.rows.first?.values.first, case .integer(let n) = first else { return (0, nil) }
+            let count = Int(n)
+            guard let rowID = meta?.rowIDName, let minID = meta?.minRowID, let maxID = meta?.maxRowID else { return (count, nil) }
+            return (count, try Self.anchors(on: ro, table: quoted, rowID: rowID, count: count, minID: minID, maxID: maxID))
         }
 
-        return try await withTaskCancellationHandler {
+        let (count, anchors) = try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {
             interruptBox.interrupt()
             task.cancel()
+        }
+        // Only if nothing changed the table while it was being counted.
+        if let anchors, let meta, version == dataVersion, var current = keysetCache[tableName],
+           current.anchors == nil, current.minRowID == meta.minRowID, current.maxRowID == meta.maxRowID, writes == writesBefore {
+            current.anchors = anchors
+            keysetCache[tableName] = current
+        }
+        return count
+    }
+
+    /// Where every `anchorStride`th row is. Without gaps the rowids follow from the first one; with gaps the table's
+    /// rowids are read once, in the background.
+    private static func anchors(on db: OpaquePointer, table: String, rowID: String, count: Int, minID: Int64, maxID: Int64) throws -> [RowAnchor] {
+        if span(minID, maxID) == count {
+            return stride(from: 0, to: count, by: anchorStride).map { RowAnchor(index: $0, rowID: minID + Int64($0)) }
+        }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT \(rowID) FROM \(table) ORDER BY \(rowID)", -1, &stmt, nil) == SQLITE_OK else {
+            throw MegaDBError.sqliteError(errorMessage(for: db))
+        }
+        var result: [RowAnchor] = []
+        var index = 0
+        while true {
+            switch sqlite3_step(stmt) {
+            case SQLITE_ROW:
+                if index % anchorStride == 0 {
+                    if Task.isCancelled { throw MegaDBError.cancelled }
+                    result.append(RowAnchor(index: index, rowID: sqlite3_column_int64(stmt, 0)))
+                }
+                index += 1
+            case SQLITE_DONE: return result
+            case SQLITE_INTERRUPT: throw MegaDBError.cancelled
+            default: throw MegaDBError.sqliteError(errorMessage(for: db))
+            }
         }
     }
 
@@ -296,50 +371,54 @@ public actor SQLiteEngine {
         let quoted = Self.quoteIdentifier(tableName)
         let (whereClause, bindings) = Self.buildWhereClause(columns: columns, query: query)
 
+        dropStaleMetadata()
+        let meta = includeRowID ? ensureKeysetMeta(for: tableName) : nil
+        let rowID = meta?.rowIDName
+
         // FAST PATH: Unfiltered, unsorted table with `_rowid_` -> O(log N) keyset seek!
         // Eliminates catastrophic O(N) `OFFSET 10000000` full-table walks on multi-GB SQLite databases.
-        if whereClause.isEmpty && query.sort == nil && includeRowID {
-            var meta = ensureKeysetMeta(for: tableName)
-            if meta.hasRowID, let minID = meta.minRowID {
-                let startRow = range.lowerBound
-                let count = range.count
-                let sql: String
-                let seekBindings: [CellValue]
+        if whereClause.isEmpty && query.sort == nil, var meta, let rowID {
+            guard let minID = meta.minRowID else { return [] }
+            let startRow = range.lowerBound
+            let count = range.count
+            let from: Int64
+            var skip = 0
 
-                if let exactAnchor = meta.pageStartRowIDs[startRow] {
-                    sql = "SELECT _rowid_ AS __megadb_rowid__, * FROM \(quoted) WHERE _rowid_ >= ? ORDER BY _rowid_ ASC LIMIT \(count)"
-                    seekBindings = [.integer(exactAnchor)]
-                } else if startRow == 0 {
-                    sql = "SELECT _rowid_ AS __megadb_rowid__, * FROM \(quoted) ORDER BY _rowid_ ASC LIMIT \(count)"
-                    seekBindings = []
-                } else if startRow < 25_000 {
-                    // For near-start offsets, SQLite OFFSET is < 3 ms and handles sparse deleted rowids accurately
-                    sql = "SELECT _rowid_ AS __megadb_rowid__, * FROM \(quoted) ORDER BY _rowid_ ASC LIMIT \(count) OFFSET \(startRow)"
-                    seekBindings = []
-                } else {
-                    // Deep jump (e.g., row 10,000,000): interpolate rowid directly for instant O(log N) seek!
-                    let estimatedRowID = minID + Int64(startRow)
-                    sql = "SELECT _rowid_ AS __megadb_rowid__, * FROM \(quoted) WHERE _rowid_ >= ? ORDER BY _rowid_ ASC LIMIT \(count)"
-                    seekBindings = [.integer(estimatedRowID)]
+            if let anchors = meta.anchors {
+                // Exact: the nearest counted row before this one, then at most a few thousand steps.
+                var low = 0, high = anchors.count
+                while low < high {
+                    let mid = (low + high) / 2
+                    if anchors[mid].index <= startRow { low = mid + 1 } else { high = mid }
                 }
-
-                let res = try Self.executePrepared(on: db, sql: sql, bindings: seekBindings, maxRows: count)
-                let rows = res.rows.enumerated().map { offset, row -> TableRow in
-                    if !row.values.isEmpty {
-                        let rid = row.values[0].rawStringValue
-                        return TableRow(rowIndex: startRow + offset, recordID: rid, values: Array(row.values.dropFirst()))
-                    }
-                    return TableRow(rowIndex: startRow + offset, recordID: nil, values: row.values)
-                }
-
-                // Record next-page anchor for instant sequential scrolling even with rowid gaps!
-                if let lastRIDStr = rows.last?.recordID, let lastRID = Int64(lastRIDStr), rows.count == count {
-                    meta.pageStartRowIDs[startRow + count] = lastRID + 1
-                    if meta.pageStartRowIDs.count > 2048 { meta.pageStartRowIDs.removeAll(keepingCapacity: true) }
-                    keysetCache[tableName] = meta
-                }
-                return rows
+                let anchor = low > 0 ? anchors[low - 1] : RowAnchor(index: 0, rowID: Int64.min)
+                from = anchor.rowID
+                skip = startRow - anchor.index
+            } else if let exactAnchor = meta.pageStartRowIDs[startRow] {
+                from = exactAnchor
+            } else if startRow < 25_000 {
+                // For near-start offsets, SQLite OFFSET is < 3 ms and handles sparse deleted rowids accurately
+                from = Int64.min
+                skip = startRow
+            } else {
+                // Deep jump before the table is counted: interpolate the rowid for an instant O(log N) seek.
+                let (estimate, overflow) = minID.addingReportingOverflow(Int64(startRow))
+                from = overflow ? Int64.max : estimate
             }
+
+            let sql = "SELECT \(rowID) AS __megadb_rowid__, * FROM \(quoted) WHERE \(rowID) >= ? ORDER BY \(rowID) ASC LIMIT \(count) OFFSET \(skip)"
+            let rows = try Self.executePrepared(on: db, sql: sql, bindings: [.integer(from)], maxRows: count).rows
+                .enumerated().map { offset, row in
+                    TableRow(rowIndex: startRow + offset, recordID: row.values.first?.rawStringValue, values: Array(row.values.dropFirst()))
+                }
+
+            // Record next-page anchor for instant sequential scrolling even with rowid gaps!
+            if meta.anchors == nil, rows.count == count, let last = rows.last?.recordID.flatMap(Int64.init), last < Int64.max {
+                if meta.pageStartRowIDs.count > 2048 { meta.pageStartRowIDs.removeAll(keepingCapacity: true) }
+                meta.pageStartRowIDs[startRow + count] = last + 1
+                keysetCache[tableName] = meta
+            }
+            return rows
         }
 
         // Standard SQL path (filtered, sorted, or views / WITHOUT ROWID tables)
@@ -348,12 +427,12 @@ public actor SQLiteEngine {
             orderClause = " ORDER BY \(Self.quoteIdentifier(sort.columnName)) \(sort.ascending ? "ASC" : "DESC")"
         }
 
-        let selectCols = includeRowID ? "_rowid_ AS __megadb_rowid__, *" : "*"
+        let selectCols = rowID.map { "\($0) AS __megadb_rowid__, *" } ?? "*"
         let sql = "SELECT \(selectCols) FROM \(quoted)\(whereClause)\(orderClause) LIMIT \(range.count) OFFSET \(range.lowerBound)"
         let res = try Self.executePrepared(on: db, sql: sql, bindings: bindings, maxRows: range.count)
 
         return res.rows.enumerated().map { offset, row in
-            if includeRowID && !row.values.isEmpty {
+            if rowID != nil && !row.values.isEmpty {
                 let rid = row.values[0].rawStringValue
                 return TableRow(rowIndex: range.lowerBound + offset, recordID: rid, values: Array(row.values.dropFirst()))
             } else {
@@ -366,13 +445,20 @@ public actor SQLiteEngine {
 
     public func updateCell(tableName: String, columnName: String, newValue: CellValue, rowID: String) throws {
         guard !isReadOnly, let db else { throw MegaDBError.readOnlySource("SQLite database is opened read-only.") }
-        let sql = "UPDATE \(Self.quoteIdentifier(tableName)) SET \(Self.quoteIdentifier(columnName)) = ? WHERE _rowid_ = ?"
-        _ = try Self.executePrepared(on: db, sql: sql, bindings: [newValue, .string(rowID)], maxRows: 0)
+        guard let alias = ensureKeysetMeta(for: tableName).rowIDName else { throw MegaDBError.editFailed("This table has no row IDs.") }
+        let sql = "UPDATE \(Self.quoteIdentifier(tableName)) SET \(Self.quoteIdentifier(columnName)) = ? WHERE \(alias) = ?"
+        let result = try Self.executePrepared(on: db, sql: sql, bindings: [newValue, .string(rowID)], maxRows: 0)
+        // Changing an INTEGER PRIMARY KEY moves the row.
+        if ensureKeysetMeta(for: tableName).rowIDName != nil, try columns(for: tableName).contains(where: { $0.name == columnName && $0.isPrimaryKey }) {
+            keysetCache.removeValue(forKey: tableName)
+        }
+        writes += 1
+        guard result.affectedRows != 0 else { throw MegaDBError.editFailed("The row is no longer in the table.") }
     }
 
     public func insertDefaultRow(tableName: String, columns: [ColumnDescriptor]) throws {
         guard !isReadOnly, let db else { throw MegaDBError.readOnlySource("SQLite database is opened read-only.") }
-        keysetCache.removeValue(forKey: tableName)
+        defer { rowInserted(into: tableName) }
         do {
             _ = try Self.executePrepared(on: db, sql: "INSERT INTO \(Self.quoteIdentifier(tableName)) DEFAULT VALUES", bindings: [], maxRows: 0)
         } catch {
@@ -400,9 +486,26 @@ public actor SQLiteEngine {
 
     public func deleteRow(tableName: String, rowID: String) throws {
         guard !isReadOnly, let db else { throw MegaDBError.readOnlySource("SQLite database is opened read-only.") }
-        keysetCache.removeValue(forKey: tableName)
-        let sql = "DELETE FROM \(Self.quoteIdentifier(tableName)) WHERE _rowid_ = ?"
-        _ = try Self.executePrepared(on: db, sql: sql, bindings: [.string(rowID)], maxRows: 0)
+        guard let alias = ensureKeysetMeta(for: tableName).rowIDName else { throw MegaDBError.editFailed("This table has no row IDs.") }
+        let sql = "DELETE FROM \(Self.quoteIdentifier(tableName)) WHERE \(alias) = ?"
+        let result = try Self.executePrepared(on: db, sql: sql, bindings: [.string(rowID)], maxRows: 0)
+        guard result.affectedRows != 0 else { throw MegaDBError.editFailed("The row is no longer in the table.") }
+        writes += 1
+        if let id = Int64(rowID) { keysetCache[tableName]?.shift(after: id, by: -1) }
+        refreshEdges(of: tableName)
+    }
+
+    private func rowInserted(into tableName: String) {
+        writes += 1
+        if let db { keysetCache[tableName]?.shift(after: sqlite3_last_insert_rowid(db), by: 1) }
+        refreshEdges(of: tableName)
+    }
+
+    /// Reads the table's first and last rowid again and keeps the row positions.
+    private func refreshEdges(of tableName: String) {
+        guard let anchors = keysetCache.removeValue(forKey: tableName)?.anchors else { return }
+        _ = ensureKeysetMeta(for: tableName)
+        keysetCache[tableName]?.anchors = anchors
     }
 
     // MARK: - Non-Blocking Column Statistics (Sampled on Giant Tables)
@@ -486,6 +589,7 @@ public actor SQLiteEngine {
     public func executeScript(_ sql: String) throws {
         guard let db else { throw MegaDBError.sqliteError("Database closed") }
         keysetCache.removeAll()
+        writes += 1
         var errPtr: UnsafeMutablePointer<CChar>?
         let rc = sqlite3_exec(db, sql, nil, nil, &errPtr)
         if rc != SQLITE_OK {
@@ -495,36 +599,118 @@ public actor SQLiteEngine {
         }
     }
 
+    /// Runs each statement on its own and returns the errors of those that failed; the others stay.
+    func executeEach(_ statements: [String]) throws -> [String] {
+        guard let db else { throw MegaDBError.sqliteError("Database closed") }
+        keysetCache.removeAll()
+        writes += 1
+        var errors: [String] = []
+        for sql in statements where sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK { errors.append(Self.errorMessage(for: db)) }
+        return errors
+    }
+
+    /// Stops this connection from opening other database files (ATTACH, VACUUM INTO) while it runs somebody's dump.
+    func setAttachAllowed(_ allowed: Bool) {
+        if let db { sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, allowed ? 10 : 0) }
+    }
+
     public func executeSQL(_ sql: String, maxRows: Int = 50_000) throws -> SQLQueryResult {
         guard let db else { throw MegaDBError.sqliteError("Database closed") }
         return try Self.executePrepared(on: db, sql: sql, bindings: [], maxRows: maxRows)
     }
 
-    /// Runs user SQL Console queries off-actor for read-only SELECTs so browsing stays responsive.
+    /// Runs user SQL Console queries. Statements that only read run off-actor so browsing stays responsive; as soon
+    /// as one of them writes, all of them run on the main connection.
     public func executeUserSQL(_ sql: String, maxRows: Int = 50_000) async throws -> SQLQueryResult {
-        let trimmedUpper = sql.trimmingCharacters(in: .whitespacesAndNewlines).prefix(16).uppercased()
-        let isReadQuery = trimmedUpper.hasPrefix("SELECT") || trimmedUpper.hasPrefix("WITH") || trimmedUpper.hasPrefix("EXPLAIN") || trimmedUpper.hasPrefix("PRAGMA")
-        if isReadQuery {
-            let dbPath = self.url.path
-            let interruptBox = SQLiteInterruptBox()
-            let task = Task.detached(priority: .userInitiated) { () throws -> SQLQueryResult in
-                let ro = try Self.openReadOnlyConnection(path: dbPath)
-                interruptBox.attach(ro)
-                defer {
-                    interruptBox.detach()
-                    sqlite3_close(ro)
-                }
-                return try Self.executePrepared(on: ro, sql: sql, bindings: [], maxRows: maxRows)
+        let dbPath = self.url.path
+        let interruptBox = SQLiteInterruptBox()
+        let task = Task.detached(priority: .userInitiated) { () throws -> SQLQueryResult? in
+            let ro = try Self.openReadOnlyConnection(path: dbPath)
+            interruptBox.attach(ro)
+            defer {
+                interruptBox.detach()
+                sqlite3_close(ro)
             }
-            return try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                interruptBox.interrupt()
-                task.cancel()
-            }
+            return try Self.executeAll(on: ro, sql: sql, maxRows: maxRows, onlyReading: true)
         }
+        let read = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            interruptBox.interrupt()
+            task.cancel()
+        }
+        if let read { return read }
+
+        guard let db else { throw MegaDBError.sqliteError("Database closed") }
         keysetCache.removeAll()
-        return try executeSQL(sql, maxRows: maxRows)
+        writes += 1
+        interruptBox.attach(db)
+        defer { interruptBox.detach() }
+        return try await withTaskCancellationHandler {
+            try runAll(sql, maxRows: maxRows)
+        } onCancel: {
+            interruptBox.interrupt()
+        }
+    }
+
+    private func runAll(_ sql: String, maxRows: Int) throws -> SQLQueryResult {
+        guard let db, let result = try Self.executeAll(on: db, sql: sql, maxRows: maxRows, onlyReading: false) else {
+            throw MegaDBError.sqliteError("Database closed")
+        }
+        return result
+    }
+
+    /// Runs every statement in `sql` and returns the last one's result. With `onlyReading`, returns nil at the first
+    /// statement that would change something (it isn't run).
+    private static func executeAll(on db: OpaquePointer, sql: String, maxRows: Int, onlyReading: Bool) throws -> SQLQueryResult? {
+        let start = CFAbsoluteTimeGetCurrent()
+        var last: SQLQueryResult?
+        var changed = 0, count = 0
+        var bytes = Array(sql.utf8CString)
+        var position = 0
+        while position < bytes.count - 1 {
+            var stmt: OpaquePointer?
+            let used: Int = try bytes.withUnsafeMutableBufferPointer { buffer in
+                var tail: UnsafePointer<CChar>?
+                let from = UnsafePointer(buffer.baseAddress! + position)
+                guard sqlite3_prepare_v2(db, from, -1, &stmt, &tail) == SQLITE_OK else {
+                    // A table made by an earlier statement that wasn't run because it writes.
+                    throw MegaDBError.sqliteError(errorMessage(for: db))
+                }
+                return tail.map { from.distance(to: $0) } ?? (buffer.count - 1 - position)
+            }
+            position += max(1, used)
+            guard let stmt else { continue }   // only a comment or white space
+            defer { sqlite3_finalize(stmt) }
+            if onlyReading, sqlite3_stmt_readonly(stmt) == 0 || !isPlainRead(stmt) { return nil }
+            let result = try run(stmt, on: db, bindings: [], maxRows: maxRows)
+            changed += result.affectedRows ?? 0
+            count += 1
+            last = result
+        }
+        guard let last else {
+            return SQLQueryResult(columns: [], rows: [], totalRowCount: 0, elapsedSeconds: 0, affectedRows: 0, message: "Nothing to run.")
+        }
+        guard count > 1 else { return last }
+        return SQLQueryResult(
+            columns: last.columns, rows: last.rows, totalRowCount: last.totalRowCount,
+            elapsedSeconds: CFAbsoluteTimeGetCurrent() - start, affectedRows: last.columns.isEmpty ? changed : nil,
+            message: last.columns.isEmpty ? "\(count) statements executed (\(changed) rows affected)." : nil
+        )
+    }
+
+    /// SQLite calls BEGIN, ATTACH and some PRAGMAs read-only, but they only make sense on the main connection.
+    private static func isPlainRead(_ stmt: OpaquePointer) -> Bool {
+        guard let text = sqlite3_sql(stmt).map({ String(cString: $0) }) else { return false }
+        var words = text[...]
+        while true {
+            words = words.drop { $0.isWhitespace || $0 == "(" }
+            if words.hasPrefix("--") { words = words.drop { !$0.isNewline } }
+            else if words.hasPrefix("/*"), let end = words.range(of: "*/") { words = words[end.upperBound...] }
+            else { break }
+        }
+        let first = words.prefix { $0.isLetter }.uppercased()
+        return ["SELECT", "WITH", "VALUES", "EXPLAIN"].contains(first) || (first == "PRAGMA" && !text.contains("="))
     }
 
     private static func executePrepared(
@@ -533,28 +719,18 @@ public actor SQLiteEngine {
         bindings: [CellValue],
         maxRows: Int
     ) throws -> SQLQueryResult {
-        let start = CFAbsoluteTimeGetCurrent()
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw MegaDBError.sqliteError(errorMessage(for: db))
         }
         defer { sqlite3_finalize(stmt) }
+        return try run(stmt, on: db, bindings: bindings, maxRows: maxRows)
+    }
 
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        for (idx, val) in bindings.enumerated() {
-            let pos = Int32(idx + 1)
-            switch val {
-            case .null: sqlite3_bind_null(stmt, pos)
-            case .integer(let v): sqlite3_bind_int64(stmt, pos, v)
-            case .real(let v): sqlite3_bind_double(stmt, pos, v)
-            case .boolean(let b): sqlite3_bind_int(stmt, pos, b ? 1 : 0)
-            case .string(let s): sqlite3_bind_text(stmt, pos, (s as NSString).utf8String, -1, transient)
-            case .blob(let d):
-                d.withUnsafeBytes { ptr in
-                    _ = sqlite3_bind_blob(stmt, pos, ptr.baseAddress, Int32(d.count), transient)
-                }
-            }
-        }
+    private static func run(_ stmt: OpaquePointer, on db: OpaquePointer, bindings: [CellValue], maxRows: Int) throws -> SQLQueryResult {
+        let start = CFAbsoluteTimeGetCurrent()
+        let onlyReads = sqlite3_stmt_readonly(stmt) != 0
+        bind(bindings, to: stmt)
 
         let colCount = Int(sqlite3_column_count(stmt))
         var cols: [ColumnDescriptor] = []
@@ -582,7 +758,8 @@ public actor SQLiteEngine {
                     rows.append(TableRow(rowIndex: rowIndex, values: vals))
                 }
                 rowIndex += 1
-                if maxRows > 0 && rows.count >= maxRows { break }
+                // A statement that writes must run to its end even when its RETURNING rows aren't all shown.
+                if maxRows > 0 && rows.count >= maxRows && onlyReads { break }
             } else if step == SQLITE_DONE {
                 break
             } else if step == SQLITE_INTERRUPT {
@@ -593,13 +770,41 @@ public actor SQLiteEngine {
         }
 
         let elapsed = CFAbsoluteTimeGetCurrent() - start
-        let changes = colCount == 0 ? Int(sqlite3_changes(db)) : nil
+        let changes = colCount == 0 ? (onlyReads ? 0 : Int(sqlite3_changes(db))) : nil
         return SQLQueryResult(
             columns: cols, rows: rows, totalRowCount: rows.count,
             elapsedSeconds: elapsed, affectedRows: changes,
             message: colCount == 0 ? "Statement executed (\(changes ?? 0) rows affected)." : nil
         )
     }
+
+    private static func bind(_ bindings: [CellValue], to stmt: OpaquePointer) {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (idx, val) in bindings.enumerated() {
+            let pos = Int32(idx + 1)
+            switch val {
+            case .null: sqlite3_bind_null(stmt, pos)
+            case .integer(let v): sqlite3_bind_int64(stmt, pos, v)
+            case .real(let v): sqlite3_bind_double(stmt, pos, v)
+            case .boolean(let b): sqlite3_bind_int(stmt, pos, b ? 1 : 0)
+            case .string(var s): s.withUTF8 { text in
+                // With its length: a zero byte in the text must not cut it short.
+                _ = sqlite3_bind_text64(stmt, pos, UnsafeRawPointer(text.baseAddress)?.assumingMemoryBound(to: CChar.self) ?? emptyText,
+                                        UInt64(text.count), transient, UInt8(SQLITE_UTF8))
+            }
+            case .blob(let d):
+                d.withUnsafeBytes { ptr in
+                    _ = sqlite3_bind_blob(stmt, pos, ptr.baseAddress, Int32(d.count), transient)
+                }
+            }
+        }
+    }
+
+    private nonisolated(unsafe) static let emptyText: UnsafePointer<CChar> = {
+        let p = UnsafeMutablePointer<CChar>.allocate(capacity: 1)
+        p.pointee = 0
+        return UnsafePointer(p)
+    }()
 
     private static func readColumn(stmt: OpaquePointer?, index: Int32) -> CellValue {
         switch sqlite3_column_type(stmt, index) {
@@ -613,10 +818,8 @@ public actor SQLiteEngine {
             }
             return .blob(Data())
         default:
-            if let cStr = sqlite3_column_text(stmt, index) {
-                return .string(String(cString: cStr))
-            }
-            return .string("")
+            guard let text = sqlite3_column_text(stmt, index) else { return .string("") }
+            return .string(String(decoding: UnsafeBufferPointer(start: text, count: Int(sqlite3_column_bytes(stmt, index))), as: UTF8.self))
         }
     }
 
@@ -701,5 +904,66 @@ public actor SQLiteEngine {
         if up.contains("JSON") { return .json }
         if up.contains("BLOB") || up.contains("BIN") { return .blob }
         return .text
+    }
+
+    // MARK: - Reading a whole table once
+
+    /// Rows in order, for exports: one statement on its own connection, so nothing is skipped or repeated, however
+    /// the row numbers are spread, and later pages cost no more than the first.
+    public func makeRowStream(tableName: String, columns: [ColumnDescriptor], query: TableQueryState) throws -> SQLiteRowStream {
+        let quoted = Self.quoteIdentifier(tableName)
+        let (whereClause, bindings) = Self.buildWhereClause(columns: columns, query: query)
+        var order = ""
+        if let sort = query.sort {
+            order = " ORDER BY \(Self.quoteIdentifier(sort.columnName)) \(sort.ascending ? "ASC" : "DESC")"
+        } else if whereClause.isEmpty, let rowID = ensureKeysetMeta(for: tableName).rowIDName {
+            order = " ORDER BY \(rowID)"
+        }
+        let connection = try Self.openReadOnlyConnection(path: url.path)
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, "SELECT * FROM \(quoted)\(whereClause)\(order)", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            let message = Self.errorMessage(for: connection)
+            sqlite3_close(connection)
+            throw MegaDBError.sqliteError(message)
+        }
+        Self.bind(bindings, to: stmt)
+        return SQLiteRowStream(connection: connection, statement: stmt)
+    }
+
+    /// See `makeRowStream`.
+    public final class SQLiteRowStream: @unchecked Sendable {
+        private let lock = NSLock()
+        private let connection: OpaquePointer
+        private let statement: OpaquePointer
+        private var index = 0
+        private var isDone = false
+
+        fileprivate init(connection: OpaquePointer, statement: OpaquePointer) {
+            self.connection = connection
+            self.statement = statement
+        }
+
+        deinit {
+            sqlite3_finalize(statement)
+            sqlite3_close(connection)
+        }
+
+        /// The next rows, or an empty array after the last one.
+        public func next(_ count: Int) throws -> [TableRow] {
+            try lock.withLock {
+                var rows: [TableRow] = []
+                let width = sqlite3_column_count(statement)
+                while rows.count < count, !isDone {
+                    switch sqlite3_step(statement) {
+                    case SQLITE_ROW:
+                        rows.append(TableRow(rowIndex: index, values: (0..<width).map { SQLiteEngine.readColumn(stmt: statement, index: $0) }))
+                        index += 1
+                    case SQLITE_DONE: isDone = true
+                    default: throw MegaDBError.sqliteError(SQLiteEngine.errorMessage(for: connection))
+                    }
+                }
+                return rows
+            }
+        }
     }
 }

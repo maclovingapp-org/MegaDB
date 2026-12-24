@@ -13,6 +13,8 @@ struct InspectorPanelView: View {
     @State private var prettyPrintJSON = true
     @State private var rowSearchText = ""
     @State private var draftCellText = ""
+    /// The row being edited, which a sort or filter can move while the draft is open.
+    @State private var draftRow: MegaDBEngine.TableRow?
     @State private var isEditingCellDraft = false
 
     @Environment(\.colorScheme) private var colorScheme
@@ -147,7 +149,7 @@ struct InspectorPanelView: View {
                                 let text = draftCellText
                                 isEditingCellDraft = false
                                 Task {
-                                    await store.commitCellEdit(rowIndex: rowIndex, columnIndex: colIdx, newText: text, for: tab)
+                                    await store.commitCellEdit(rowIndex: rowIndex, columnIndex: colIdx, newText: text, for: tab, row: draftRow)
                                 }
                             }
                             .buttonStyle(.borderedProminent)
@@ -165,6 +167,7 @@ struct InspectorPanelView: View {
                         if source.capabilities.supportsInlineEdit {
                             Button("Edit Value…") {
                                 draftCellText = cell.rawStringValue
+                                draftRow = rowData
                                 isEditingCellDraft = true
                             }
                             .buttonStyle(.bordered)

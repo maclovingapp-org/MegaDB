@@ -36,6 +36,8 @@ struct MegaDBApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 800)
+        // As the host of the unit tests the app shows no window.
+        .defaultLaunchBehavior(ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil ? .automatic : .suppressed)
         .commands {
             MaclovingCommands(macloving: macloving)
             MaclovingOnboardingCommand(pages: MegaDBOnboarding.pages)
@@ -114,6 +116,12 @@ private struct MegaDBWindowRoot: View {
 
     var body: some View {
         MainWindowView(store: store)
+            .dismissalConfirmationDialog("Save your changes before closing the window?", shouldPresent: !store.sourcesWithUnsavedEdits.isEmpty) {
+                Button("Save") { Task { _ = await store.saveAllEdits() } }
+                Button("Don’t Save", role: .destructive) {}
+            } message: {
+                Text("Your edits are lost if you don’t save them.")
+            }
             .onOpenURL { url in
                 Task { await store.openFile(url: url) }
             }
@@ -136,6 +144,25 @@ final class MegaDBAppDelegate: NSObject, NSApplicationDelegate {
         // As a unit-test host the app never activates or shows a Dock icon, so test runs don't take focus.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
             NSApp.setActivationPolicy(.prohibited)
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let stores = WorkspaceStore.all.filter { !$0.sourcesWithUnsavedEdits.isEmpty }
+        guard !stores.isEmpty else { return .terminateNow }
+        switch UnsavedEditsAlert.run(files: stores.flatMap { $0.sourcesWithUnsavedEdits.map(\.displayName) }) {
+        case .cancel: return .terminateCancel
+        case .discard:
+            // Asked and answered: the windows don't ask again.
+            for store in stores { for source in store.sourcesWithUnsavedEdits { source.unsavedEdits = 0 } }
+            return .terminateNow
+        case .save:
+            Task {
+                var saved = true
+                for store in stores { saved = await store.saveAllEdits() && saved }
+                sender.reply(toApplicationShouldTerminate: saved)
+            }
+            return .terminateLater
         }
     }
 

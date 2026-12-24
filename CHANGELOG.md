@@ -2,6 +2,14 @@
 
 All notable releases of MegaDB are recorded here.
 
+## 1.1.03 (2026-12-24)
+
+- Important fix: some rows of CSV, JSON Lines and SQLite files could be missing or shown wrong, also in exports. Please update.
+- A failed export no longer destroys the file it was replacing.
+- Edits always land on the row you changed.
+- MegaDB asks before you close with unsaved edits, and "Confirm before deleting" works.
+- Opening JSON Lines files and sorting large CSV files is much faster.
+
 ## 1.1.02 (2026-12-23)
 
 - Row numbers over a million are no longer cut off. The column widens to fit the last row, at any text size.

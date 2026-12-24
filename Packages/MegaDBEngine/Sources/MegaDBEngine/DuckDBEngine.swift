@@ -13,11 +13,20 @@ public actor DuckDBEngine {
     public init(url: URL? = nil, readOnly: Bool = false) throws {
         self.url = url
         do {
+            // An opened file is untrusted: nothing in it may download or load extensions (httpfs would let a view
+            // send data out). These are this build's defaults; set here so a later DuckDB can't change them.
+            // INSTALL and LOAD typed in the console still work.
+            let configuration = Database.Configuration()
+            for (key, value) in [("autoinstall_known_extensions", "false"), ("autoload_known_extensions", "false"),
+                                 ("allow_unsigned_extensions", "false")] {
+                try configuration.setValue(value, forKey: key)
+            }
+            if readOnly { try configuration.setValue("READ_ONLY", forKey: "access_mode") }
             if let url {
-                self.database = try Database(store: .file(at: url))
+                self.database = try Database(store: .file(at: url), configuration: configuration)
                 self.isReadOnly = readOnly
             } else {
-                self.database = try Database(store: .inMemory)
+                self.database = try Database(store: .inMemory, configuration: configuration)
                 self.isReadOnly = false
             }
             self.connection = try database.connect()
@@ -96,12 +105,17 @@ public actor DuckDBEngine {
         includeRowID: Bool
     ) throws -> [TableRow] {
         guard !range.isEmpty else { return [] }
+        // A column with that name hides DuckDB's own row ID, and an edit would go to every row with the same value.
+        let includeRowID = includeRowID && !columns.contains { $0.name.lowercased() == "rowid" }
         let whereClause = buildWhereClause(columns: columns, query: query)
         var orderClause = ""
         if let sort = query.sort {
-            orderClause = " ORDER BY \(Self.quoteIdentifier(sort.columnName)) \(sort.ascending ? "ASC" : "DESC")"
+            // Rows with equal values come back in any order, a different one for each page, unless something breaks the tie.
+            let ties = includeRowID ? ["rowid"] : columns.map { Self.quoteIdentifier($0.name) }
+            orderClause = " ORDER BY \(([Self.quoteIdentifier(sort.columnName) + (sort.ascending ? " ASC" : " DESC")] + ties).joined(separator: ", "))"
         }
-        let selectList = includeRowID ? "rowid AS __megadb_rowid__, *" : "*"
+        let values = columns.isEmpty ? "*" : columns.map { Self.readable(Self.quoteIdentifier($0.name), type: $0.declaredType) }.joined(separator: ", ")
+        let selectList = includeRowID ? "rowid AS __megadb_rowid__, \(values)" : values
         let sql = "SELECT \(selectList) FROM \(qualifiedSource)\(whereClause)\(orderClause) LIMIT \(range.count) OFFSET \(range.lowerBound)"
         let res = try Self.runSQL(on: connection, sql: sql, maxRows: range.count)
 
@@ -124,6 +138,13 @@ public actor DuckDBEngine {
     public func deleteRow(qualifiedTable: String, rowID: String) throws {
         guard !isReadOnly else { throw MegaDBError.readOnlySource("DuckDB database is read-only.") }
         _ = try Self.runSQL(on: connection, sql: "DELETE FROM \(qualifiedTable) WHERE rowid = \(rowID)", maxRows: 0)
+    }
+
+    /// Writes a table straight to Parquet, with its own column types.
+    public func exportToParquet(qualifiedSource: String, columns: [ColumnDescriptor], query: TableQueryState, destinationURL: URL) throws {
+        var sql = "SELECT * FROM \(qualifiedSource)\(buildWhereClause(columns: columns, query: query))"
+        if let sort = query.sort { sql += " ORDER BY \(Self.quoteIdentifier(sort.columnName)) \(sort.ascending ? "ASC" : "DESC")" }
+        try exportToParquet(querySQL: sql, destinationURL: destinationURL)
     }
 
     public func exportToParquet(querySQL: String, destinationURL: URL) throws {
@@ -205,13 +226,60 @@ public actor DuckDBEngine {
         }
 
         let task = Task.detached(priority: .userInitiated) { () throws -> SQLQueryResult in
-            try Self.runSQL(on: queryConn, sql: sql, maxRows: maxRows)
+            try Self.runUserSQL(on: queryConn, sql: sql, maxRows: maxRows)
         }
         return try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {
             task.cancel()
         }
+    }
+
+    /// A query's whole result is held in memory, so a console query is asked only for the rows that are shown, and
+    /// its other rows are counted. Values DuckDB's Swift library can't read (lists, structs, dates…) come as text.
+    private static func runUserSQL(on conn: Connection, sql: String, maxRows: Int) throws -> SQLQueryResult {
+        guard maxRows > 0, let query = singleQuery(sql) else { return try runSQL(on: conn, sql: sql, maxRows: maxRows) }
+        let start = CFAbsoluteTimeGetCurrent()
+        guard let described = try? runSQL(on: conn, sql: "DESCRIBE \(query)", maxRows: 10_000), !described.rows.isEmpty else {
+            return try runSQL(on: conn, sql: sql, maxRows: maxRows)
+        }
+        let names = described.rows.map { $0.values[0].rawStringValue }
+        let types = described.rows.map { $0.values.count > 1 ? $0.values[1].rawStringValue : "" }
+        let aliases = names.indices.map { "c\($0)" }
+        let select = zip(aliases, types).map { readable($0, type: $1) }.joined(separator: ", ")
+        let source = "(\n\(query)\n) AS q(\(aliases.joined(separator: ", ")))"
+        let page: SQLQueryResult
+        do {
+            page = try runSQL(on: conn, sql: "SELECT \(select) FROM \(source) LIMIT \(maxRows + 1)", maxRows: maxRows + 1)
+        } catch {
+            // The error should be about the query as it was typed.
+            return try runSQL(on: conn, sql: sql, maxRows: maxRows)
+        }
+        var total = page.rows.count
+        if total > maxRows {
+            let counted = try runSQL(on: conn, sql: "SELECT COUNT(*) FROM \(source)", maxRows: 1)
+            total = counted.rows.first?.values.first.flatMap { Int($0.rawStringValue) } ?? total
+        }
+        return SQLQueryResult(
+            columns: names.indices.map { ColumnDescriptor(index: $0, name: names[$0], declaredType: types[$0].lowercased(), inferredType: mapType(types[$0])) },
+            rows: Array(page.rows.prefix(maxRows)), totalRowCount: total,
+            elapsedSeconds: CFAbsoluteTimeGetCurrent() - start
+        )
+    }
+
+    /// The text without its last semicolon when it is one SELECT-like statement, or nil.
+    private static func singleQuery(_ sql: String) -> String? {
+        var pieces = SQLStatementSplitter.split(sql)
+        pieces.removeAll { SQLStatementSplitter.firstWord(of: $0).isEmpty }
+        guard pieces.count == 1, ["SELECT", "WITH", "FROM", "VALUES", "TABLE"].contains(SQLStatementSplitter.firstWord(of: pieces[0])) else { return nil }
+        return pieces[0]
+    }
+
+    /// The column as it is for types that are read natively, or as DuckDB's own text for the others.
+    private static func readable(_ column: String, type: String) -> String {
+        let native: Set<String> = ["BOOLEAN", "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT",
+                                   "FLOAT", "DOUBLE", "VARCHAR", "BLOB"]
+        return native.contains(type.uppercased()) ? column : "CAST(\(column) AS VARCHAR)"
     }
 
     private static func runSQL(on conn: Connection, sql: String, maxRows: Int) throws -> SQLQueryResult {
@@ -382,7 +450,9 @@ public actor DuckDBEngine {
     }
 
     private static func typedLiteral(_ value: String) -> String {
-        if Int64(value) != nil || Double(value) != nil { return value }
+        if Int64(value) != nil { return value }
+        // Double also reads "nan" and "0x1p3", which aren't numbers in SQL.
+        if let d = Double(value), d.isFinite, value.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || [0x2B, 0x2D, 0x2E, 0x45, 0x65].contains($0) }) { return value }
         return escapeLiteral(value)
     }
 
@@ -390,15 +460,16 @@ public actor DuckDBEngine {
         switch cell {
         case .null: return "NULL"
         case .integer(let v): return String(v)
-        case .real(let v): return String(v)
+        case .real(let v): return v.isFinite ? String(v) : "'\(v)'::DOUBLE"
         case .boolean(let b): return b ? "TRUE" : "FALSE"
         case .string(let s): return escapeLiteral(s)
-        case .blob(let d): return escapeLiteral(d.base64EncodedString())
+        case .blob(let d): return "'\(d.map { String(format: "\\x%02X", $0) }.joined())'::BLOB"
         }
     }
 
     private static func mapType(_ decl: String) -> ColumnDataType {
         let up = decl.uppercased()
+        if up.hasSuffix("]") || up.hasPrefix("STRUCT") || up.hasPrefix("MAP") || up.hasPrefix("UNION") || up.hasPrefix("ENUM") || up == "INTERVAL" { return .text }
         if up.contains("INT") { return .integer }
         if up.contains("DOUBLE") || up.contains("FLOAT") || up.contains("DEC") || up.contains("NUM") { return .real }
         if up.contains("BOOL") { return .boolean }

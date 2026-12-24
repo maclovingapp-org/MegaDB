@@ -12,6 +12,7 @@ public actor XLSXEngine {
 
     public let url: URL
     public private(set) var sheets: [SheetData] = []
+    private var lastMatches: (sheet: String, query: TableQueryState, rows: [Int])?
 
     public init(url: URL) throws {
         self.url = url
@@ -78,41 +79,38 @@ public actor XLSXEngine {
         sheets.first { $0.name == name } ?? sheets.first
     }
 
-    public func fetchRows(sheetName: String, query: TableQueryState) -> [TableRow] {
+    public func rowCount(sheetName: String, query: TableQueryState) -> Int {
+        matches(sheetName: sheetName, query: query)?.count ?? sheet(named: sheetName)?.rows.count ?? 0
+    }
+
+    public func fetchRows(sheetName: String, query: TableQueryState, range: Range<Int>? = nil) -> [TableRow] {
         guard let s = sheet(named: sheetName) else { return [] }
+        let order = matches(sheetName: sheetName, query: query)
+        let wanted = (range ?? 0..<Int.max).clamped(to: 0..<(order?.count ?? s.rows.count))
+        return wanted.map { display in
+            let index = order?[display] ?? display
+            return TableRow(rowIndex: display, recordID: String(index), values: s.rows[index])
+        }
+    }
+
+    /// The rows a search, filter or sort leaves, worked out once and kept for the next page. Nil means all of them.
+    private func matches(sheetName: String, query: TableQueryState) -> [Int]? {
+        guard query.isFiltered || query.sort != nil, let s = sheet(named: sheetName) else { return nil }
+        if let last = lastMatches, last.sheet == s.name, last.query == query { return last.rows }
         let search = query.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeFilters = query.activeFilters
-
-        var indexed: [(Int, [CellValue])] = []
-        indexed.reserveCapacity(s.rows.count)
-        for (idx, row) in s.rows.enumerated() {
-            if !search.isEmpty {
-                let hit = row.contains { !$0.isNull && $0.rawStringValue.localizedCaseInsensitiveContains(search) }
-                if !hit { continue }
-            }
-            if !activeFilters.isEmpty {
-                var ok = true
-                for f in activeFilters {
-                    let c = f.columnIndex < row.count ? row[f.columnIndex] : .null
-                    if !f.matches(c) { ok = false; break }
-                }
-                if !ok { continue }
-            }
-            indexed.append((idx, row))
+        var rows = s.rows.indices.filter { index in
+            let row = s.rows[index]
+            if !search.isEmpty, !row.contains(where: { !$0.isNull && $0.rawStringValue.localizedCaseInsensitiveContains(search) }) { return false }
+            return activeFilters.allSatisfy { $0.matches($0.columnIndex < row.count ? row[$0.columnIndex] : .null) }
         }
-
         if let sort = query.sort {
-            indexed.sort { a, b in
-                let va = sort.columnIndex < a.1.count ? a.1[sort.columnIndex] : .null
-                let vb = sort.columnIndex < b.1.count ? b.1[sort.columnIndex] : .null
-                let cmp = CellValue.compare(va, vb)
-                return sort.ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
-            }
+            var keyed = rows.map { (row: $0, key: SortKey(sort.columnIndex < s.rows[$0].count ? s.rows[$0][sort.columnIndex] : .null)) }
+            SortKey.sort(&keyed, ascending: sort.ascending)
+            rows = keyed.map(\.row)
         }
-
-        return indexed.enumerated().map { displayIdx, item in
-            TableRow(rowIndex: displayIdx, recordID: String(item.0), values: item.1)
-        }
+        lastMatches = (s.name, query, rows)
+        return rows
     }
 
     public func computeColumnStatistics(sheetName: String, columnIndex: Int) -> ColumnStatistics {
@@ -166,14 +164,11 @@ public actor XLSXEngine {
                 }
                 return "Column \(idx + 1)"
             }
-            dataRows = grid.dropFirst().map { row in
-                row.count < maxCols ? row + Array(repeating: .null, count: maxCols - row.count) : row
-            }
+            // Short rows stay short: filling them out would multiply one far-right cell by every row.
+            dataRows = Array(grid.dropFirst())
         } else {
             headerNames = (0..<maxCols).map { "Column \($0 + 1)" }
-            dataRows = grid.map { row in
-                row.count < maxCols ? row + Array(repeating: .null, count: maxCols - row.count) : row
-            }
+            dataRows = grid
         }
 
         let types = TypeInference.inferColumnTypes(sampleRows: Array(dataRows.prefix(128)), columnCount: maxCols)
@@ -187,8 +182,13 @@ public actor XLSXEngine {
 // MARK: - Minimal ZIP Reader (Store + Raw Deflate via zlib)
 
 private enum MinimalZipReader {
+    /// Most a workbook may unpack to. A small file can claim, or hold, far more.
+    static let maxUnpackedBytes = 4 << 30
+
+    /// Unpacks the parts this reader uses: the workbook, its text and its sheets, not pictures and the rest.
     static func extractEntries(from data: Data) throws -> [String: Data] {
         let bytes = Array(data)
+        var budget = maxUnpackedBytes
         guard bytes.count >= 22 else { throw MegaDBError.xlsxError("Not a valid ZIP archive.") }
 
         // Locate End of Central Directory (0x06054b50)
@@ -227,6 +227,7 @@ private enum MinimalZipReader {
             guard nameStart + nameLen <= bytes.count else { break }
             let name = String(decoding: bytes[nameStart..<(nameStart + nameLen)], as: UTF8.self)
             cursor = nameStart + nameLen + extraLen + commentLen
+            guard name.hasPrefix("xl/"), name.hasSuffix(".xml") || name.hasSuffix(".rels") else { continue }
 
             // Read local file header to find payload start
             guard localHeaderOffset + 30 <= bytes.count else { continue }
@@ -239,7 +240,10 @@ private enum MinimalZipReader {
             if compression == 0 {
                 entries[name] = payload
             } else if compression == 8 {
-                if let inflated = inflateRawDeflate(payload, expectedSize: max(uncompSize, 1024)) {
+                // Deflate can't shrink data more than about 1,032 times, so a larger claim is false.
+                let expected = min(uncompSize, compSize * 1032 + 1024)
+                if let inflated = try inflateRawDeflate(payload, expectedSize: expected, limit: budget) {
+                    budget -= inflated.count
                     entries[name] = inflated
                 }
             }
@@ -255,14 +259,15 @@ private enum MinimalZipReader {
         UInt32(b[o]) | (UInt32(b[o + 1]) << 8) | (UInt32(b[o + 2]) << 16) | (UInt32(b[o + 3]) << 24)
     }
 
-    private static func inflateRawDeflate(_ compressed: Data, expectedSize: Int) -> Data? {
+    private static func inflateRawDeflate(_ compressed: Data, expectedSize: Int, limit: Int) throws -> Data? {
         var stream = z_stream()
         let initStatus = inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
         guard initStatus == Z_OK else { return nil }
         defer { inflateEnd(&stream) }
 
-        var output = Data(count: max(expectedSize, 4096))
+        var output = Data(count: min(max(expectedSize, 4096), max(limit, 4096)))
         var status: Int32 = Z_OK
+        var tooLarge = false
 
         compressed.withUnsafeBytes { inPtr in
             guard let inBase = inPtr.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return }
@@ -271,9 +276,11 @@ private enum MinimalZipReader {
 
             repeat {
                 if Int(stream.total_out) >= output.count {
-                    output.count *= 2
+                    if output.count >= limit { tooLarge = true; return }
+                    output.count = min(output.count * 2, limit)
                 }
-                let outCount = output.count
+                // zlib counts what it is given in 32 bits.
+                let outCount = min(output.count, Int(stream.total_out) + Int(uInt.max))
                 output.withUnsafeMutableBytes { outPtr in
                     guard let outBase = outPtr.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return }
                     stream.next_out = outBase.advanced(by: Int(stream.total_out))
@@ -283,6 +290,7 @@ private enum MinimalZipReader {
             } while status == Z_OK
         }
 
+        if tooLarge { throw MegaDBError.xlsxError("The workbook unpacks to more than 4 GB, which is too large to open.") }
         guard status == Z_STREAM_END || status == Z_OK else { return nil }
         output.count = Int(stream.total_out)
         return output
@@ -295,6 +303,8 @@ private final class SharedStringsXMLParser: NSObject, XMLParserDelegate {
     private var strings: [String] = []
     private var currentString = ""
     private var inT = false
+    /// Inside a reading hint (furigana), which isn't part of the cell's text.
+    private var inPhonetic = false
 
     static func parse(_ data: Data) -> [String] {
         let handler = SharedStringsXMLParser()
@@ -306,7 +316,8 @@ private final class SharedStringsXMLParser: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String: String] = [:]) {
         if elementName == "si" { currentString = "" }
-        else if elementName == "t" { inT = true }
+        else if elementName == "rPh" { inPhonetic = true }
+        else if elementName == "t" { inT = !inPhonetic }
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
@@ -315,6 +326,7 @@ private final class SharedStringsXMLParser: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
         if elementName == "t" { inT = false }
+        else if elementName == "rPh" { inPhonetic = false }
         else if elementName == "si" { strings.append(currentString) }
     }
 }
@@ -364,6 +376,7 @@ private final class WorksheetXMLParser: NSObject, XMLParserDelegate {
     private var currentCellType = ""
     private var currentValue = ""
     private var capturingValue = false
+    private var inPhonetic = false
 
     init(sharedStrings: [String]) {
         self.sharedStrings = sharedStrings
@@ -387,8 +400,10 @@ private final class WorksheetXMLParser: NSObject, XMLParserDelegate {
             }
             currentCellType = attributes["t"] ?? ""
             currentValue = ""
+        } else if elementName == "rPh" {
+            inPhonetic = true
         } else if elementName == "v" || elementName == "t" {
-            capturingValue = true
+            capturingValue = !inPhonetic
         }
     }
 
@@ -399,6 +414,8 @@ private final class WorksheetXMLParser: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
         if elementName == "v" || elementName == "t" {
             capturingValue = false
+        } else if elementName == "rPh" {
+            inPhonetic = false
         } else if elementName == "c" {
             let cell: CellValue
             switch currentCellType {
@@ -419,7 +436,7 @@ private final class WorksheetXMLParser: NSObject, XMLParserDelegate {
                 else if let d = Double(trimmed) { cell = .real(d) }
                 else { cell = .string(trimmed) }
             }
-            currentRow[currentColIndex] = cell
+            if currentColIndex < Self.maxColumns { currentRow[currentColIndex] = cell }
             currentColIndex += 1
         } else if elementName == "row" {
             guard let maxCol = currentRow.keys.max() else { return }
@@ -428,6 +445,9 @@ private final class WorksheetXMLParser: NSObject, XMLParserDelegate {
             rows.append(dense)
         }
     }
+
+    /// Excel's own limit (column XFD). A cell beyond it isn't from a real sheet and would only take memory.
+    private static let maxColumns = 16_384
 
     private static func columnIndex(fromRef ref: String) -> Int {
         var result = 0
@@ -439,6 +459,7 @@ private final class WorksheetXMLParser: NSObject, XMLParserDelegate {
             } else {
                 break
             }
+            if result > maxColumns { return maxColumns }
         }
         return max(0, result - 1)
     }

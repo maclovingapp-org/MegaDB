@@ -80,6 +80,53 @@ struct MegaDBTests {
         }
     }
 
+    private func openStore(_ text: String, _ name: String = "t.csv") async throws -> (WorkspaceStore, WorkspaceTab, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("megadb-store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        try Data(text.utf8).write(to: url)
+        let store = WorkspaceStore()
+        await store.openFile(url: url)
+        return (store, try #require(store.activeTab), url)
+    }
+
+    @Test("An edit stays with the row it was started on")
+    func testEditSurvivesSorting() async throws {
+        let (store, tab, _) = try await openStore("id,name\n1,Alpha\n2,Beta\n3,Gamma\n")
+        let started = try #require(tab.cachedRow(at: 0))
+        store.toggleSort(columnIndex: 0, for: tab)
+        store.toggleSort(columnIndex: 0, for: tab)      // descending: row 0 is now Gamma
+        await tab.activeQueryTask?.value
+        #expect(tab.cachedRow(at: 0)?.values[1].rawStringValue == "Gamma")
+        await store.commitCellEdit(rowIndex: 0, columnIndex: 1, newText: "Edited", for: tab, row: started)
+        let rows = try await store.activeSource!.session.fetchRows(for: tab.table, columns: tab.columns, range: 0..<3, query: tab.queryState)
+        #expect(rows.map { $0.values[1].rawStringValue } == ["Gamma", "Beta", "Edited"])
+    }
+
+    @Test("Selecting a row that isn't loaded yet doesn't keep the last row's data")
+    func testSelectionOfAnUnloadedRow() async throws {
+        let (store, tab, _) = try await openStore("id\n" + (0..<2_000).map { "\($0)\n" }.joined())
+        await store.activeSource?.indexTask?.value
+        store.selectCell(rowIndex: 0, columnIndex: 0, for: tab)
+        #expect(tab.selectedRowData?.values.first?.rawStringValue == "0")
+        store.selectCell(rowIndex: 1_900, columnIndex: 0, for: tab)
+        #expect(tab.selectedRowData?.values.first?.rawStringValue != "0")
+        await store.commitCellEdit(rowIndex: 1_000, columnIndex: 0, newText: "wrong", for: tab)
+        #expect(store.activeSource?.unsavedEdits == 0, "nothing to edit: the row isn't loaded")
+    }
+
+    @Test("CSV edits keep the text as typed and are known to be unsaved")
+    func testTypedTextIsKept() async throws {
+        let (store, tab, url) = try await openStore("code,price\n1,2.5\n2,3.5\n")
+        await store.commitCellEdit(rowIndex: 0, columnIndex: 0, newText: "007", for: tab)
+        await store.commitCellEdit(rowIndex: 1, columnIndex: 1, newText: "1.50", for: tab)
+        #expect(store.sourcesWithUnsavedEdits.count == 1)
+        #expect(WorkspaceStore.all.contains { $0 === store })
+        #expect(await store.saveAllEdits())
+        #expect(store.sourcesWithUnsavedEdits.isEmpty)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "code,price\n007,2.5\n2,1.50\n")
+    }
+
     @Test("Virtual windowing slices giant tables into safe 100K-row NSTableView segments")
     func testVirtualWindowing() {
         let store = WorkspaceStore()

@@ -7,6 +7,9 @@ import Foundation
 public actor MegaCSVEngine {
     public static let checkpointStride: Int = 1024
     private static let scanBufferSize: Int = 4 * 1024 * 1024 // 4 MB aligned streaming chunks
+    private static let maxRecordBytes: Int = 1 << 30         // a longer record is a quote that never closes
+    /// Sorting keeps a key for every row in memory, so there is a limit. Filtering keeps 8 bytes per match and has none.
+    static let maxSortedRows: Int = 20_000_000
     private static let initialProbeBytes: Int = 512 * 1024   // 512 KB instant-open probe
 
     public let url: URL
@@ -42,6 +45,8 @@ public actor MegaCSVEngine {
     private var filteredRowOffsets: [UInt64]?
     private var sortedRowOffsets: [UInt64]?
     private var generation: Int = 0
+    /// The last query asked to sort more than `maxSortedRows` rows, and nothing was sorted.
+    public private(set) var isSortTooLarge = false
     private var openedFile: FileIdentity?
 
     /// Tells whether the file was changed by something else since it was opened.
@@ -226,6 +231,7 @@ public actor MegaCSVEngine {
         let totalSize = self.fileSize
         let startByte = self.dataStartOffset
         let quoteByte = self.options.quote
+        let delimiterByte = self.options.delimiter
         let isUTF16 = (options.encoding == .utf16LittleEndian || options.encoding == .utf16BigEndian)
         let isUTF16LE = (options.encoding == .utf16LittleEndian)
         let gen = self.generation
@@ -246,7 +252,8 @@ public actor MegaCSVEngine {
             var buffer = [UInt8](repeating: 0, count: Self.scanBufferSize)
             var offset: UInt64 = startByte
             var rowCount = 0
-            var inQuotes = false
+            var quotes = QuoteTracker(delimiter: delimiterByte)
+            var lastByte: UInt8 = 0x0A
             var sawBytesInCurrentRow = false
             var lastEmit = CFAbsoluteTimeGetCurrent()
             var cancelled = false
@@ -266,16 +273,18 @@ public actor MegaCSVEngine {
 
                 if isUTF16 {
                     var i = 0
+                    var lastUnit: UInt16 = UInt16(lastByte)
                     while i + 1 < bytesRead {
                         let lo = buffer[i]
                         let hi = buffer[i + 1]
                         let codeUnit: UInt16 = isUTF16LE
                             ? (UInt16(lo) | (UInt16(hi) << 8))
                             : ((UInt16(lo) << 8) | UInt16(hi))
+                        defer { lastUnit = codeUnit }
                         if codeUnit == UInt16(quoteByte) {
-                            inQuotes.toggle()
+                            quotes.quote(at: Int(offset) + i, unit: 2, after: lastUnit)
                             sawBytesInCurrentRow = true
-                        } else if codeUnit == 0x000A && !inQuotes {
+                        } else if codeUnit == 0x000A && !quotes.isOpen {
                             rowCount += 1
                             sawBytesInCurrentRow = false
                             let nextRowOffset = offset + UInt64(i + 2)
@@ -287,7 +296,10 @@ public actor MegaCSVEngine {
                         }
                         i += 2
                     }
+                    // Only whether it is a delimiter or line feed matters, and both fit a byte.
+                    lastByte = lastUnit < 256 ? UInt8(lastUnit) : 0
                     offset += UInt64(bytesRead - (bytesRead % 2))
+                    if bytesRead == 1 { offset += 1 }
                 } else {
                     // ARM64 NEON 16-byte SIMD fast path: skips 16 bytes at a time whenever no quote or LF is present.
                     let quoteVec = SIMD16<UInt8>(repeating: quoteByte)
@@ -295,6 +307,7 @@ public actor MegaCSVEngine {
                     let crVec = SIMD16<UInt8>(repeating: 0x0D)
                     buffer.withUnsafeBufferPointer { ptr in
                         guard let base = ptr.baseAddress else { return }
+                        let start = Int(offset)
                         var i = 0
                         while i + 16 <= bytesRead {
                             var chunk = SIMD16<UInt8>()
@@ -313,9 +326,9 @@ public actor MegaCSVEngine {
                             while i < laneEnd {
                                 let b = base[i]
                                 if b == quoteByte {
-                                    inQuotes.toggle()
+                                    quotes.quote(at: start + i, unit: 1, after: UInt16(i > 0 ? base[i - 1] : lastByte))
                                     sawBytesInCurrentRow = true
-                                } else if b == 0x0A && !inQuotes {
+                                } else if b == 0x0A && !quotes.isOpen {
                                     rowCount += 1
                                     sawBytesInCurrentRow = false
                                     let nextRowOffset = offset + UInt64(i + 1)
@@ -331,9 +344,9 @@ public actor MegaCSVEngine {
                         while i < bytesRead {
                             let b = base[i]
                             if b == quoteByte {
-                                inQuotes.toggle()
+                                quotes.quote(at: start + i, unit: 1, after: UInt16(i > 0 ? base[i - 1] : lastByte))
                                 sawBytesInCurrentRow = true
-                            } else if b == 0x0A && !inQuotes {
+                            } else if b == 0x0A && !quotes.isOpen {
                                 rowCount += 1
                                 sawBytesInCurrentRow = false
                                 let nextRowOffset = offset + UInt64(i + 1)
@@ -345,6 +358,7 @@ public actor MegaCSVEngine {
                             }
                             i += 1
                         }
+                        lastByte = base[bytesRead - 1]
                     }
                     offset += UInt64(bytesRead)
                 }
@@ -450,6 +464,23 @@ public actor MegaCSVEngine {
         guard !range.isEmpty else { return [] }
         var result: [TableRow] = []
         result.reserveCapacity(range.count)
+        var range = range
+        // Exports and statistics read long runs: go through the file once instead of block by block.
+        if filteredRowOffsets == nil, sortedRowOffsets == nil, range.count > 2 * Self.cacheBlockSize {
+            var row = max(0, range.lowerBound)
+            let end = min(range.upperBound, indexedRowCount)
+            while row < end, row / Self.checkpointStride < checkpoints.count {
+                let checkpoint = row / Self.checkpointStride
+                let take = min(end, (checkpoint + 1) * Self.checkpointStride) - row
+                result += readConsecutiveRows(
+                    startingAt: checkpoints[checkpoint], skipCount: row - checkpoint * Self.checkpointStride,
+                    takeCount: take, firstDisplayRowIndex: row
+                ).map(applyingEdits)
+                row += take
+            }
+            guard row < range.upperBound else { return result }
+            range = row..<range.upperBound
+        }
         for idx in range {
             if let row = fetchRow(at: idx) {
                 result.append(row)
@@ -459,31 +490,29 @@ public actor MegaCSVEngine {
     }
 
     private func loadBlock(blockIndex: Int) -> [TableRow] {
-        if let cached = blockCache[blockIndex] {
-            return cached
-        }
-
         let blockStartRow = blockIndex * Self.cacheBlockSize
         let blockEndRow = min(indexedRowCount, blockStartRow + Self.cacheBlockSize)
         guard blockStartRow < blockEndRow else { return [] }
+
+        // A block read while the file was still being indexed may be short.
+        if let cached = blockCache[blockIndex], cached.count >= blockEndRow - blockStartRow {
+            return cached
+        }
 
         let cpIndex = blockStartRow / Self.checkpointStride
         guard cpIndex < checkpoints.count else { return [] }
 
         let cpOffset = checkpoints[cpIndex]
         let rowsToSkip = blockStartRow - (cpIndex * Self.checkpointStride)
-        let rowsNeeded = rowsToSkip + (blockEndRow - blockStartRow)
 
         let parsed = readConsecutiveRows(
             startingAt: cpOffset,
             skipCount: rowsToSkip,
             takeCount: blockEndRow - blockStartRow,
-            firstDisplayRowIndex: blockStartRow,
-            estimatedRecords: rowsNeeded
+            firstDisplayRowIndex: blockStartRow
         )
 
-        blockCache[blockIndex] = parsed
-        blockLRUOrder.append(blockIndex)
+        if blockCache.updateValue(parsed, forKey: blockIndex) == nil { blockLRUOrder.append(blockIndex) }
         if blockLRUOrder.count > Self.maxCachedBlocks {
             let evicted = blockLRUOrder.removeFirst()
             blockCache.removeValue(forKey: evicted)
@@ -492,65 +521,58 @@ public actor MegaCSVEngine {
     }
 
     private func readSingleRow(atByteOffset byteOffset: UInt64, displayRowIndex: Int) -> TableRow? {
-        readConsecutiveRows(
-            startingAt: byteOffset, skipCount: 0, takeCount: 1,
-            firstDisplayRowIndex: displayRowIndex, estimatedRecords: 1
-        ).first
+        readConsecutiveRows(startingAt: byteOffset, skipCount: 0, takeCount: 1, firstDisplayRowIndex: displayRowIndex).first
     }
 
     private func readConsecutiveRows(
         startingAt startByte: UInt64,
         skipCount: Int,
         takeCount: Int,
-        firstDisplayRowIndex: Int,
-        estimatedRecords: Int
+        firstDisplayRowIndex: Int
     ) -> [TableRow] {
-        guard takeCount > 0, startByte < fileSize else { return [] }
-
-        var windowSize = max(65536, estimatedRecords * 512)
-        windowSize = min(windowSize, 32 * 1024 * 1024)
-
-        var ranges: [ByteRecordRange] = []
-        var data = Data()
-
-        while true {
-            let readLen = Int(min(UInt64(windowSize), fileSize - startByte))
-            data = Self.preadData(fd: fd, offset: startByte, length: readLen)
-            let isEOF = (startByte + UInt64(readLen)) >= fileSize
-            ranges = Self.scanRecordByteRanges(
-                in: data, baseOffset: startByte, startOffset: startByte,
-                isEOF: isEOF, maxRecords: skipCount + takeCount, options: options
-            )
-            if ranges.count >= skipCount + takeCount || isEOF || windowSize >= 32 * 1024 * 1024 {
-                break
-            }
-            windowSize *= 4
-        }
-
-        let targetRanges = ranges.dropFirst(skipCount).prefix(takeCount)
+        guard takeCount > 0 else { return [] }
         let colCount = columns.count
         var rows: [TableRow] = []
-        rows.reserveCapacity(targetRanges.count)
+        rows.reserveCapacity(takeCount)
+        var position = startByte
+        var toSkip = skipCount
+        let firstWindow = min(max(65536, (skipCount + takeCount) * 512), 32 * 1024 * 1024)
+        var windowSize = firstWindow
 
-        for (i, rec) in targetRanges.enumerated() {
-            let localStart = Int(rec.start - startByte)
-            let localEnd = Int(rec.end - startByte)
-            guard localStart >= 0, localEnd >= localStart, localEnd <= data.count else { continue }
-            let slice = data.subdata(in: localStart..<localEnd)
-            let rawFields = CSVLineParser.parseLine(
-                slice, delimiter: options.delimiter, quote: options.quote, encoding: options.encoding
+        while rows.count < takeCount, position < fileSize {
+            let readLen = Int(min(UInt64(windowSize), fileSize - position))
+            let data = Self.preadData(fd: fd, offset: position, length: readLen)
+            guard !data.isEmpty else { break }
+            let isEOF = position + UInt64(data.count) >= fileSize
+            let ranges = Self.scanRecordByteRanges(
+                in: data, baseOffset: position, startOffset: position,
+                isEOF: isEOF, maxRecords: toSkip + takeCount - rows.count, options: options
             )
-            var values: [CellValue] = []
-            values.reserveCapacity(colCount)
-            for c in 0..<colCount {
-                if c < rawFields.count {
-                    let s = rawFields[c]
-                    values.append(s.isEmpty ? .null : .string(s))
-                } else {
-                    values.append(.null)
-                }
+            guard let last = ranges.last else {
+                // One record longer than the window: read more of it.
+                if isEOF || windowSize >= Self.maxRecordBytes { break }
+                windowSize *= 4
+                continue
             }
-            rows.append(TableRow(rowIndex: firstDisplayRowIndex + i, recordID: makeRecordID(offset: rec.start), values: values))
+            for rec in ranges.dropFirst(toSkip) {
+                let slice = data.subdata(in: Int(rec.start - position)..<Int(rec.end - position))
+                let rawFields = CSVLineParser.parseLine(
+                    slice, delimiter: options.delimiter, quote: options.quote, encoding: options.encoding
+                )
+                var values: [CellValue] = []
+                values.reserveCapacity(colCount)
+                for c in 0..<colCount {
+                    if c < rawFields.count, !rawFields[c].isEmpty {
+                        values.append(.string(rawFields[c]))
+                    } else {
+                        values.append(.null)
+                    }
+                }
+                rows.append(TableRow(rowIndex: firstDisplayRowIndex + rows.count, recordID: makeRecordID(offset: rec.start), values: values))
+            }
+            toSkip = max(0, toSkip - ranges.count)
+            position = last.nextStart
+            windowSize = firstWindow
         }
         return rows
     }
@@ -559,7 +581,6 @@ public actor MegaCSVEngine {
 
     public func applyQuery(
         _ query: TableQueryState,
-        maxMatchedRows: Int = 2_000_000,
         onProgress: (@Sendable (IndexingProgress) -> Void)? = nil
     ) async -> Int {
         let trimmedSearch = query.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -579,16 +600,19 @@ public actor MegaCSVEngine {
         let sortSpec = query.sort
         let gen = self.generation
 
-        let queryTask = Task.detached(priority: .userInitiated) { () -> [UInt64] in
+        isSortTooLarge = false
+        let queryTask = Task.detached(priority: .userInitiated) { () -> [UInt64]? in
             let qfd = Darwin.open(filePath, O_RDONLY)
             guard qfd >= 0 else { return [] }
             defer { Darwin.close(qfd) }
             _ = Darwin.fcntl(qfd, F_RDAHEAD, 1)
 
-            var matched: [(offset: UInt64, sortKey: CellValue?)] = []
+            var matched: [UInt64] = []
+            var keyed: [(row: UInt64, key: SortKey)] = []
             let sortCol = sortSpec?.columnIndex
             var cursor: UInt64 = startByte
-            let chunkSize = 2 * 1024 * 1024
+            let normalChunk = 2 * 1024 * 1024
+            var chunkSize = normalChunk
             var lastEmit = CFAbsoluteTimeGetCurrent()
             let lowerSearchUTF8 = Array(trimmedSearch.lowercased().utf8)
 
@@ -603,10 +627,12 @@ public actor MegaCSVEngine {
                 )
 
                 if ranges.isEmpty {
-                    if isEOF { break }
-                    cursor += UInt64(readLen)
+                    // One record longer than the chunk: read more of it.
+                    if isEOF || chunk.isEmpty || chunkSize >= Self.maxRecordBytes { break }
+                    chunkSize *= 4
                     continue
                 }
+                chunkSize = normalChunk
 
                 for (idx, rec) in ranges.enumerated() {
                     if idx & 0xFF == 0 && Task.isCancelled { break }
@@ -639,12 +665,15 @@ public actor MegaCSVEngine {
                         if !passesAll { continue }
                     }
 
-                    let key: CellValue? = sortCol.flatMap { i in i < cells.count ? cells[i] : .null }
-                    matched.append((rec.start, key))
-                    if matched.count >= maxMatchedRows { break }
+                    if let sortCol {
+                        keyed.append((rec.start, SortKey(sortCol < cells.count ? cells[sortCol] : .null)))
+                    } else {
+                        matched.append(rec.start)
+                    }
                 }
 
-                if matched.count >= maxMatchedRows || Task.isCancelled { break }
+                if keyed.count > Self.maxSortedRows { return nil }
+                if Task.isCancelled { break }
                 cursor = ranges.last?.nextStart ?? (cursor + UInt64(readLen))
 
                 let now = CFAbsoluteTimeGetCurrent()
@@ -652,22 +681,20 @@ public actor MegaCSVEngine {
                     lastEmit = now
                     onProgress(IndexingProgress(
                         indexedBytes: cursor, totalBytes: totalSize,
-                        indexedRows: matched.count, isComplete: false,
-                        statusMessage: needFilter ? "Filtering (\(matched.count.formatted()) matches)…" : "Sorting…"
+                        indexedRows: matched.count + keyed.count, isComplete: false,
+                        statusMessage: needFilter ? "Filtering (\((matched.count + keyed.count).formatted()) matches)…" : "Sorting…"
                     ))
                 }
             }
 
             if !Task.isCancelled, let sortSpec {
-                matched.sort { lhs, rhs in
-                    let cmp = CellValue.compare(lhs.sortKey ?? .null, rhs.sortKey ?? .null)
-                    return sortSpec.ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
-                }
+                SortKey.sort(&keyed, ascending: sortSpec.ascending)
+                return keyed.map(\.row)
             }
-            return matched.map(\.offset)
+            return matched
         }
 
-        let offsets = await withTaskCancellationHandler {
+        let found = await withTaskCancellationHandler {
             await queryTask.value
         } onCancel: {
             queryTask.cancel()
@@ -675,6 +702,13 @@ public actor MegaCSVEngine {
 
         // Offsets found in a file that has since been saved or re-read don't apply any more.
         if Task.isCancelled || gen != generation {
+            return effectiveTotalRowCount
+        }
+
+        guard let offsets = found else {
+            isSortTooLarge = true
+            filteredRowOffsets = nil
+            sortedRowOffsets = nil
             return effectiveTotalRowCount
         }
 
@@ -914,8 +948,9 @@ public actor MegaCSVEngine {
         var minStr: String?, maxStr: String?
         var numericSum = 0.0, numericCount = 0
 
-        for idx in 0..<countToScan {
-            guard let row = fetchRow(at: idx), columnIndex < row.values.count else { continue }
+        for start in stride(from: 0, to: countToScan, by: Self.checkpointStride) {
+          if Task.isCancelled { break }
+          for row in fetchRows(in: start..<min(countToScan, start + Self.checkpointStride)) where columnIndex < row.values.count {
             let cell = row.values[columnIndex]
             if cell.isNull || cell.rawStringValue.isEmpty {
                 nullCount += 1
@@ -927,6 +962,7 @@ public actor MegaCSVEngine {
                 if minStr == nil || s.localizedStandardCompare(minStr!) == .orderedAscending { minStr = s }
                 if maxStr == nil || s.localizedStandardCompare(maxStr!) == .orderedDescending { maxStr = s }
             }
+          }
         }
 
         let topValues = freq.sorted { $0.value > $1.value }.prefix(8)
@@ -942,6 +978,26 @@ public actor MegaCSVEngine {
     }
 
     // MARK: - Low-Level Record Scanner & `pread`
+
+    /// Decides what a quote character means. One at the start of a field opens it; inside, a quote closes it unless
+    /// another follows at once. Any other quote (5" pipe) is only a character, as `CSVLineParser` reads it.
+    private struct QuoteTracker {
+        private(set) var isOpen = false
+        private let delimiter: UInt16
+        private var closedAt = Int.min / 2
+
+        init(delimiter: UInt8) { self.delimiter = UInt16(delimiter) }
+
+        @inline(__always)
+        mutating func quote(at position: Int, unit: Int, after previous: UInt16) {
+            if isOpen {
+                isOpen = false
+                closedAt = position
+            } else if closedAt + unit == position || previous == delimiter || previous == 0x0A {
+                isOpen = true
+            }
+        }
+    }
 
     private struct ByteRecordRange {
         let start: UInt64
@@ -967,7 +1023,7 @@ public actor MegaCSVEngine {
 
         var ranges: [ByteRecordRange] = []
         var recStart = startIdx
-        var inQuotes = false
+        var quotes = QuoteTracker(delimiter: options.delimiter)
 
         data.withUnsafeBytes { raw in
             guard let bytes = raw.bindMemory(to: UInt8.self).baseAddress else { return }
@@ -975,13 +1031,15 @@ public actor MegaCSVEngine {
 
             if isUTF16 {
                 var i = startIdx
+                var lastUnit: UInt16 = 0x0A
                 while i + 1 < count && ranges.count < maxRecords {
                     let codeUnit: UInt16 = isUTF16LE
                         ? (UInt16(bytes[i]) | (UInt16(bytes[i + 1]) << 8))
                         : ((UInt16(bytes[i]) << 8) | UInt16(bytes[i + 1]))
+                    defer { lastUnit = codeUnit }
                     if codeUnit == UInt16(quoteByte) {
-                        inQuotes.toggle()
-                    } else if codeUnit == 0x000A && !inQuotes {
+                        quotes.quote(at: i, unit: 2, after: lastUnit)
+                    } else if codeUnit == 0x000A && !quotes.isOpen {
                         var recEnd = i
                         if recEnd >= recStart + 2 {
                             let prevUnit: UInt16 = isUTF16LE
@@ -1010,8 +1068,8 @@ public actor MegaCSVEngine {
                 while i < count && ranges.count < maxRecords {
                     let b = bytes[i]
                     if b == quoteByte {
-                        inQuotes.toggle()
-                    } else if b == 0x0A && !inQuotes {
+                        quotes.quote(at: i, unit: 1, after: i > startIdx ? UInt16(bytes[i - 1]) : 0x0A)
+                    } else if b == 0x0A && !quotes.isOpen {
                         var recEnd = i
                         if recEnd > recStart && bytes[recEnd - 1] == 0x0D { recEnd -= 1 }
                         ranges.append(ByteRecordRange(
